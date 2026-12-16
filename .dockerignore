@@ -8,3 +8,7 @@
 .github
 tests
 docs
+.env
+**/node_modules
+*.whl
+deploy

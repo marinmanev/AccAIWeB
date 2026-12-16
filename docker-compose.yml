@@ -1,6 +1,10 @@
 # AccAI Web with its PostgreSQL database. See docs/DEPLOY.md.
 #   cp .env.example .env   (then fill it in)
-#   docker compose up -d
+#   docker compose up -d                    app on http://127.0.0.1:8080, put your own HTTPS proxy in front
+#   docker compose --profile https up -d    the same plus Caddy serving https://$DOMAIN on ports 80 and 443
+# The fixed name keeps the volumes called accai_db, accai_keys and accai_nap whatever the folder is called.
+name: accai
+
 services:
   db:
     image: postgres:16
@@ -39,7 +43,25 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
 
+  caddy:
+    image: caddy:2
+    profiles: [https]
+    restart: unless-stopped
+    depends_on: [web]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}   # localhost gets a self-signed certificate, for trying it out
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
 volumes:
   db:
   keys:
   nap:
+  caddy_data:
+  caddy_config:
