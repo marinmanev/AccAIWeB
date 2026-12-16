@@ -1,0 +1,52 @@
+@page "/saft"
+@inherits AppPage
+@using AccAI.Data.Saft
+<PageTitle>SAF-T · AccAI</PageTitle>
+<h1>SAF-T (стандартен одиторски файл)</h1>
+<Errors List="ErrorList" Notice="@Notice" />
+<h2>1. Схема на НАП</h2>
+@{ var info = NapSchemaStore.Info(); }
+<p>Файловете се проверяват спрямо XSD схемата на НАП, версия <b>@info.Version</b>@(info.UserLoaded ? $", заредена от администратора на сървъра на {info.LoadedAt:dd.MM.yyyy}" : " (вграденото копие)").
+    <span class="muted small">SHA-256: @info.Sha256</span></p>
+<p><a href="@NapSchemaStore.OfficialPage" target="_blank" rel="noopener">Страницата на НАП за SAF-T</a></p>
+<h2>2. Месечен файл</h2>
+<div class="toolbar">
+    <label>Месец<select @bind="_month">@for (var m = 1; m <= 12; m++) { <option value="@m">@m.ToString("00")</option> }</select></label>
+    <label>Година<input type="number" @bind="_year" style="width:90px" /></label>
+    <button class="primary" disabled="@Busy" @onclick="ExportAsync">Създай и провери SAF-T файл</button>
+</div>
+@if (_result != null)
+{
+    <div class="alert @(_errors.Count == 0 ? "ok" : "error")" style="white-space:pre-wrap">@_result</div>
+}
+
+@code {
+    private int _month = DateTime.Today.AddMonths(-1).Month, _year = DateTime.Today.AddMonths(-1).Year;
+    private string? _result;
+    private List<string> _errors = [];
+
+    protected override Task LoadAsync()
+    {
+        _result = null;
+        return Task.CompletedTask;
+    }
+
+    private async Task ExportAsync()
+    {
+        var company = S.Company!;
+        var (y, m) = (_year, _month);
+        byte[]? xml = null;
+        _result = null;
+        if (!await TryAsync(async () =>
+            {
+                var missing = SaftExporter.MissingCompanyData(company);
+                if (missing.Count > 0) throw new ValidationFailedException([$"Попълнете в „Данни за фирмата“: {string.Join(", ", missing)}."]);
+                xml = await S.Run(s => new SaftExporter(s.Db).MonthlyAsync(company.Id, y, m));
+                _errors = SaftExporter.Validate(xml);
+            })) return;
+        _result = _errors.Count == 0
+            ? "Файлът е създаден и отговаря на схемата. Качете го ръчно в портала на НАП."
+            : $"Файлът е създаден, но има {_errors.Count} несъответствия със схемата. Поправете данните и създайте файла отново:\n\n" + string.Join("\n", _errors);
+        await DownloadAsync($"SAFT_{company.Eik}_{y}{m:D2}.xml", xml!, "application/xml");
+    }
+}

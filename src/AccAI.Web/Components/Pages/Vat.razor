@@ -1,0 +1,213 @@
+@page "/vat"
+@inherits AppPage
+@using System.IO.Compression
+@using AccAI.Core.Vat
+@using AccAI.Printing
+<PageTitle>ДДС · AccAI</PageTitle>
+<h1>ДДС: дневници и справка-декларация</h1>
+<Errors List="ErrorList" Notice="@Notice" />
+<div class="toolbar">
+    <label>Месец<select @bind="_month">@for (var m = 1; m <= 12; m++) { <option value="@m">@m.ToString("00")</option> }</select></label>
+    <label>Година<input type="number" @bind="_year" style="width:90px" /></label>
+    <label>Коефициент (чл. 73)<input type="number" step="0.01" min="0" max="1" @bind="_coefficient" style="width:90px" /></label>
+    <button class="primary" disabled="@Busy" @onclick="LoadAsync">Покажи</button>
+    <button disabled="@(_data == null || Busy)" @onclick="NapFilesAsync">Файлове за НАП (ZIP)</button>
+    <button disabled="@(_data == null)" @onclick="ExcelAsync">Дневници в Excel</button>
+    @if (S.CanEdit)
+    {
+        <button disabled="@(_data is not { Filed: null } || Busy)" @onclick="FileAsync">Подай и заключи периода</button>
+        <button disabled="@(_data is not { Filed: not null } || Busy)" @onclick="ReopenAsync">Отвори периода</button>
+    }
+</div>
+@if (_data != null)
+{
+    var f = _data.Figures;
+    <p><b>@(_data.Filed is { } filed ? $"Подадена на {filed.FiledAt.ToLocalTime():dd.MM.yyyy HH:mm}. " : "Неподадена. ")
+        @(f.F50 > 0 ? $"ДДС за внасяне: {Money(f.F71)} (приспаднат кредит {Money(f.F70)})" : $"ДДС за възстановяване: {Money(f.F60)}")</b></p>
+    <div class="tabs">
+        <button class="@(_tab == 0 ? "active" : "")" @onclick="() => _tab = 0">Справка-декларация</button>
+        <button class="@(_tab == 1 ? "active" : "")" @onclick="() => _tab = 1">Дневник за продажбите (@_data.Sales.Count)</button>
+        <button class="@(_tab == 2 ? "active" : "")" @onclick="() => _tab = 2">Дневник за покупките (@_data.Purchases.Count)</button>
+        <button class="@(_tab == 3 ? "active" : "")" @onclick="() => _tab = 3">VIES (@_data.Vies.Count)</button>
+    </div>
+    <div class="table-wrap">
+    @if (_tab == 0)
+    {
+        <table class="grid" style="max-width:900px">
+            <thead><tr><th>Клетка</th><th>Показател</th><th class="num">Сума</th></tr></thead>
+            <tbody>@foreach (var l in Lines(f)) { <tr><td>@l.Cell</td><td>@l.Name</td><td class="num">@(l.Cell == "33" ? l.Amount.ToString("0.00", Bg) : Money(l.Amount))</td></tr> }</tbody>
+        </table>
+    }
+    else if (_tab == 1)
+    {
+        <table class="grid">
+            <thead><tr><th>№</th><th>Вид</th><th>Номер</th><th>Дата</th><th>ИН</th><th>Контрагент</th><th class="num">ДО общо (10)</th><th class="num">ДДС общо (20)</th><th class="num">ДО 20% (11)</th>
+                <th class="num">ДО 9% (13)</th><th class="num">ВОП (12)</th><th class="num">чл.82 (26)</th><th class="num">0% гл.3 (14)</th><th class="num">ВОД (15)</th><th class="num">чл.21 (17)</th><th class="num">Освободени (19)</th></tr></thead>
+            <tbody>
+                @foreach (var r in _data.Sales)
+                {
+                    <tr><td>@r.Row</td><td>@r.DocTypeCode</td><td>@r.Number</td><td>@Date(r.Date)</td><td>@r.CounterpartyId</td><td>@r.CounterpartyName</td>
+                        <td class="num">@Money(r.TotalBase)</td><td class="num">@Money(r.TotalVat)</td><td class="num">@Money(r.Base20)</td><td class="num">@Money(r.Base9)</td>
+                        <td class="num">@Money(r.BaseIntraEuAcq)</td><td class="num">@Money(r.BaseArt82)</td><td class="num">@Money(r.BaseExport)</td><td class="num">@Money(r.BaseIntraEuSupply)</td>
+                        <td class="num">@Money(r.BaseEuServices)</td><td class="num">@Money(r.BaseExempt)</td></tr>
+                }
+            </tbody>
+        </table>
+    }
+    else if (_tab == 2)
+    {
+        <table class="grid">
+            <thead><tr><th>№</th><th>Вид</th><th>Номер</th><th>Дата</th><th>ИН</th><th>Контрагент</th><th class="num">Без ДК (30)</th><th class="num">ДО пълен ДК (31)</th><th class="num">ДДС пълен ДК (41)</th>
+                <th class="num">ДО частичен (32)</th><th class="num">ДДС частичен (42)</th><th class="num">Тристранна (44)</th></tr></thead>
+            <tbody>
+                @foreach (var r in _data.Purchases)
+                {
+                    <tr><td>@r.Row</td><td>@r.DocTypeCode</td><td>@r.Number</td><td>@Date(r.Date)</td><td>@r.CounterpartyId</td><td>@r.CounterpartyName</td>
+                        <td class="num">@Money(r.NoCredit)</td><td class="num">@Money(r.BaseFull)</td><td class="num">@Money(r.VatFull)</td><td class="num">@Money(r.BasePartial)</td>
+                        <td class="num">@Money(r.VatPartial)</td><td class="num">@Money(r.BaseTriangular)</td></tr>
+                }
+            </tbody>
+        </table>
+    }
+    else
+    {
+        <table class="grid" style="max-width:900px">
+            <thead><tr><th>№</th><th>ДДС номер</th><th class="num">ВОД стоки (к.3)</th><th class="num">Тристранни (к.4)</th><th class="num">Услуги (к.5)</th></tr></thead>
+            <tbody>@foreach (var r in _data.Vies) { <tr><td>@r.Row</td><td>@r.VatNumber</td><td class="num">@Money(r.Goods)</td><td class="num">@Money(r.Triangular)</td><td class="num">@Money(r.Services)</td></tr> }</tbody>
+        </table>
+    }
+    </div>
+}
+
+@code {
+    private sealed record ReturnLine(string Cell, string Name, decimal Amount);
+
+    private VatPeriodData? _data;
+    private int _tab;
+    // Default to the previous month: that's the return due by the 14th.
+    private int _month = DateTime.Today.AddMonths(-1).Month, _year = DateTime.Today.AddMonths(-1).Year;
+    private decimal _coefficient;
+
+    private VatPeriod Period
+    {
+        get
+        {
+            if (_year < 2000 || _month is < 1 or > 12) throw new ValidationFailedException(["Изберете месец и година."]);
+            if (_coefficient is < 0 or > 1) throw new ValidationFailedException(["Коефициентът е число между 0 и 1."]);
+            return new VatPeriod(_year, _month);
+        }
+    }
+
+    protected override async Task LoadAsync()
+    {
+        await TryAsync(async () =>
+        {
+            var p = Period;
+            _data = await S.Run(s => s.Vat.PrepareAsync(S.CompanyId, p, _coefficient));
+        });
+    }
+
+    private static List<ReturnLine> Lines(VatReturnFigures f) =>
+    [
+        new("01", "Общ размер на данъчните основи за облагане с ДДС", f.F01),
+        new("20", "Всичко начислен ДДС", f.F20),
+        new("11", "ДО на облагаемите доставки със ставка 20%", f.F11),
+        new("21", "ДДС 20%", f.F21),
+        new("12", "ДО на ВОП и получени доставки по чл. 82, ал. 2-5", f.F12),
+        new("22", "ДДС за ВОП и доставки по чл. 82, ал. 2-5", f.F22),
+        new("23", "ДДС за доставки за лично ползване", f.F23),
+        new("13", "ДО на облагаемите доставки със ставка 9%", f.F13),
+        new("24", "ДДС 9%", f.F24),
+        new("14", "ДО на доставки с 0% по глава трета", f.F14),
+        new("15", "ДО на ВОД", f.F15),
+        new("16", "ДО по чл. 140, 146 и 173", f.F16),
+        new("17", "ДО на услуги по чл. 21, ал. 2", f.F17),
+        new("18", "ДО по чл. 69, ал. 2 и дистанционни продажби", f.F18),
+        new("19", "ДО на освободени доставки", f.F19),
+        new("30", "ДО и ДДС на доставки без право на данъчен кредит", f.F30),
+        new("31", "ДО с право на пълен данъчен кредит", f.F31),
+        new("41", "ДДС с право на пълен данъчен кредит", f.F41),
+        new("32", "ДО с право на частичен данъчен кредит", f.F32),
+        new("42", "ДДС с право на частичен данъчен кредит", f.F42),
+        new("43", "Годишна корекция по чл. 73, ал. 8", f.F43),
+        new("33", "Коефициент по чл. 73, ал. 5", f.Coefficient),
+        new("40", "Общо данъчен кредит", f.F40),
+        new("50", "ДДС за внасяне", f.F50),
+        new("60", "ДДС за възстановяване", f.F60),
+        new("70", "Приспаднат по чл. 92, ал. 1", f.F70),
+        new("71", "Ефективно внесен", f.F71),
+    ];
+
+    /// <summary>The NAP files are written to a private temporary folder, zipped and sent to the browser.</summary>
+    private async Task NapFilesAsync()
+    {
+        byte[]? zip = null;
+        VatPeriod p = default;
+        if (!await TryAsync(async () =>
+            {
+                p = Period;
+                var folder = Path.Combine(Path.GetTempPath(), "accai-vat-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    var period = p;
+                    var paths = await S.Run(s => s.Vat.ExportAsync(S.CompanyId, period, folder, _coefficient));
+                    using var ms = new MemoryStream();
+                    using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+                        foreach (var path in paths) archive.CreateEntryFromFile(path, Path.GetFileName(path));
+                    zip = ms.ToArray();
+                }
+                finally
+                {
+                    if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+                }
+            }, "Разархивирайте файловете и ги качете в портала на НАП: Подаване на справка-декларация по ЗДДС.")) return;
+        await DownloadAsync($"ДДС {p.Nap} {SafeFileName(S.Company!.Name)}.zip", zip!, "application/zip");
+    }
+
+    private static readonly ExcelExport.Column[] Common =
+    [
+        new("№", "Row"), new("Вид", "DocTypeCode"), new("Номер", "Number"), new("Дата", "Date"),
+        new("ИН на контрагента", "CounterpartyId"), new("Контрагент", "CounterpartyName"), new("Стока/услуга", "Goods"),
+    ];
+
+    private static readonly ExcelExport.Column[] SalesColumns = Common.Concat(new ExcelExport.Column[]
+    {
+        new("ДО общо (к.10)", "TotalBase"), new("ДДС общо (к.20)", "TotalVat"), new("ДО 20% (к.11)", "Base20"), new("ДДС 20% (к.21)", "Vat20"),
+        new("ДО ВОП (к.12)", "BaseIntraEuAcq"), new("ДО чл.82 (к.26)", "BaseArt82"), new("ДДС ВОП и чл.82 (к.22)", "VatAcqAnd82"),
+        new("ДДС лично ползване (к.23)", "VatPersonalUse"), new("ДО 9% (к.13)", "Base9"), new("ДДС 9% (к.24)", "Vat9"),
+        new("ДО 0% гл.3 (к.14)", "BaseExport"), new("ДО ВОД (к.15)", "BaseIntraEuSupply"), new("ДО чл.140,146,173 (к.16)", "BaseArt140"),
+        new("ДО чл.21 ал.2 (к.17)", "BaseEuServices"), new("ДО чл.69 ал.2 (к.18)", "BaseDistance"), new("ДО освободени (к.19)", "BaseExempt"),
+        new("ДО тристранна (к.25)", "BaseTriangular"),
+    }).ToArray();
+
+    private static readonly ExcelExport.Column[] PurchaseColumns = Common.Concat(new ExcelExport.Column[]
+    {
+        new("Без ДК (к.30)", "NoCredit"), new("ДО пълен ДК (к.31)", "BaseFull"), new("ДДС пълен ДК (к.41)", "VatFull"),
+        new("ДО частичен ДК (к.32)", "BasePartial"), new("ДДС частичен ДК (к.42)", "VatPartial"),
+        new("Годишна корекция (к.43)", "AnnualAdjustment"), new("ДО тристранна (к.44)", "BaseTriangular"),
+    }).ToArray();
+
+    private async Task ExcelAsync()
+    {
+        var name = S.Company!.Name;
+        const string xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        await DownloadAsync($"Дневник продажби {_data!.Period.Nap}.xlsx", ExcelExport.Write($"Дневник за продажбите {_data.Period} - {name}", _data.Sales, SalesColumns), xlsx);
+        await DownloadAsync($"Дневник покупки {_data.Period.Nap}.xlsx", ExcelExport.Write($"Дневник за покупките {_data.Period} - {name}", _data.Purchases, PurchaseColumns), xlsx);
+    }
+
+    private async Task FileAsync()
+    {
+        var p = Period;
+        if (!await ConfirmAsync($"Отбелязване на справката за {p} като подадена? Документите до {p.End:dd.MM.yyyy} ще бъдат заключени.")) return;
+        if (await TryAsync(async () => { S.RequireEdit(); await S.Run(s => s.Vat.FileAsync(S.CompanyId, p, _coefficient)); }, "Периодът е отбелязан като подаден и е заключен."))
+            await LoadAsync();
+    }
+
+    private async Task ReopenAsync()
+    {
+        var p = Period;
+        if (!await ConfirmAsync($"Отваряне на периода {p}? Използвайте само за коригираща справка.")) return;
+        if (await TryAsync(async () => { S.RequireEdit(); await S.Run(s => s.Vat.ReopenAsync(S.CompanyId, p)); }, "Периодът е отворен."))
+            await LoadAsync();
+    }
+}

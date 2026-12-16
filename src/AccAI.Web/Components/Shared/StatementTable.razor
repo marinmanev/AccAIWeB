@@ -1,0 +1,16 @@
+<table class="grid">
+    <thead><tr><th>Статия</th><th class="num">@Year г.</th><th class="num">@(Year - 1) г.</th></tr></thead>
+    <tbody>
+        @foreach (var l in Lines)
+        {
+            <tr class="@(l.IsTotal ? "total" : "")">
+                <td style="padding-left:@(8 + (l.Level - 1) * 14)px">@l.Title</td>
+                <td class="num">@AppPage.Money(l.Current)</td><td class="num">@AppPage.Money(l.Previous)</td>
+            </tr>
+        }
+    </tbody>
+</table>
+@code {
+    [Parameter] public List<AccAI.Core.Closing.StatementLine> Lines { get; set; } = [];
+    [Parameter] public int Year { get; set; }
+}

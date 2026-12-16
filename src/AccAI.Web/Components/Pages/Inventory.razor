@@ -1,0 +1,214 @@
+@page "/inventory"
+@inherits AppPage
+<PageTitle>Склад · AccAI</PageTitle>
+<h1>Склад</h1>
+<Errors List="ErrorList" Notice="@Notice" />
+<div class="tabs">
+    <button class="@(_tab == 0 ? "active" : "")" @onclick="() => _tab = 0">Наличности</button>
+    <button class="@(_tab == 1 ? "active" : "")" @onclick="() => _tab = 1">Артикули</button>
+    <button class="@(_tab == 2 ? "active" : "")" @onclick="() => _tab = 2">Складове</button>
+</div>
+@if (_tab == 0)
+{
+    <div class="toolbar">
+        <label>Към дата<input type="date" @bind="_asOf" @bind:after="LoadStockAsync" /></label>
+        <label>Склад
+            <select @bind="_warehouseFilter" @bind:after="LoadStockAsync">
+                <option value="0">Всички</option>
+                @foreach (var w in _warehouses) { <option value="@w.Id">@w.Name</option> }
+            </select>
+        </label>
+    </div>
+    @if (S.CanEdit)
+    {
+        <div class="toolbar">
+            <span>Избран ред: <b>@(_stockRow is { } r ? $"{r.Code} {r.Name} ({r.Warehouse})" : "няма")</b></span>
+            <label>Количество<input type="number" step="0.001" @bind="_qty" style="width:110px" /></label>
+            <button disabled="@(_stockRow == null || Busy)" @onclick="IssueAsync">Изпиши за разход (601)</button>
+            <label>Към склад
+                <select @bind="_target">@foreach (var w in _warehouses) { <option value="@w.Id">@w.Name</option> }</select>
+            </label>
+            <button disabled="@(_stockRow == null || Busy)" @onclick="TransferAsync">Прехвърли</button>
+        </div>
+    }
+    <div class="table-wrap">
+        <table class="grid">
+            <thead><tr><th>Код</th><th>Артикул</th><th>Склад</th><th>Мярка</th><th class="num">Количество</th><th class="num">Ср. цена</th><th class="num">Стойност</th></tr></thead>
+            <tbody>
+                @foreach (var r in _stock)
+                {
+                    <tr class="clickable @(r == _stockRow ? "selected" : "")" @onclick="() => _stockRow = r">
+                        <td>@r.Code</td><td>@r.Name</td><td>@r.Warehouse</td><td>@r.Unit</td><td class="num">@Qty(r.Quantity)</td>
+                        <td class="num">@r.AverageCost.ToString("#,##0.0000", Bg)</td><td class="num">@Money(r.Value)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <p><b>Обща стойност @Money(_stock.Sum(r => r.Value))</b></p>
+}
+else if (_tab == 1)
+{
+    <div style="display:grid; grid-template-columns: 1fr 320px; gap:16px; align-items:start">
+        <div class="table-wrap">
+            <table class="grid">
+                <thead><tr><th>Код</th><th>Наименование</th><th>Вид</th><th>Мярка</th><th class="num">Цена</th></tr></thead>
+                <tbody>
+                    @foreach (var i in _items)
+                    {
+                        <tr class="clickable @(i.Id == _item.Id ? "selected" : "")" @onclick="() => _item = CopyItem(i)">
+                            <td>@i.Code</td><td>@i.Name</td><td>@KindText(i.Kind)</td><td>@i.Unit</td><td class="num">@Money(i.SalesPrice)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div class="card">
+            <h2 style="margin-top:0">@(_item.Id == 0 ? "Нов артикул" : "Редакция")</h2>
+            <fieldset disabled="@(!S.CanEdit)" style="border:0;padding:0;margin:0">
+                <label>Код<input @bind="_item.Code" /></label>
+                <label>Наименование<input @bind="_item.Name" /></label>
+                <label>Вид<select @bind="_item.Kind">@foreach (var k in Enum.GetValues<ItemKind>()) { <option value="@k">@KindText(k)</option> }</select></label>
+                <label>Мярка<input @bind="_item.Unit" /></label>
+                <label>Продажна цена без ДДС<input type="number" step="0.01" @bind="_item.SalesPrice" /></label>
+                <label>ДДС %<input type="number" step="1" @bind="_item.VatRate" /></label>
+                <label>Баркод<input @bind="_item.Barcode" /></label>
+                <div class="toolbar" style="margin-top:12px">
+                    <button class="primary" disabled="@Busy" @onclick="SaveItemAsync">Запиши</button>
+                    <button @onclick="() => _item = new Item { CompanyId = S.CompanyId }">Нов</button>
+                </div>
+            </fieldset>
+        </div>
+    </div>
+}
+else
+{
+    <table class="grid" style="max-width:520px">
+        <thead><tr><th>Склад</th></tr></thead>
+        <tbody>@foreach (var w in _warehouses) { <tr><td>@w.Name</td></tr> }</tbody>
+    </table>
+    @if (S.CanEdit)
+    {
+        <div class="toolbar" style="margin-top:10px">
+            <label>Нов склад<input @bind="_newWarehouse" /></label>
+            <button class="primary" disabled="@(string.IsNullOrWhiteSpace(_newWarehouse) || Busy)" @onclick="AddWarehouseAsync">Добави</button>
+        </div>
+    }
+}
+
+@code {
+    private int _tab;
+    private List<Warehouse> _warehouses = [];
+    private List<Item> _items = [];
+    private List<StockBalance> _stock = [];
+    private StockBalance? _stockRow;
+    private Item _item = new();
+    private DateOnly _asOf = DateOnly.FromDateTime(DateTime.Today);
+    private int _warehouseFilter, _target;
+    private decimal _qty;
+    private string _newWarehouse = "";
+
+    public static string KindText(ItemKind k) => k switch
+    {
+        ItemKind.Goods => "стока",
+        ItemKind.Material => "материал",
+        ItemKind.Product => "продукция",
+        _ => "услуга",
+    };
+
+    private static Item CopyItem(Item i) => new()
+    {
+        Id = i.Id, CompanyId = i.CompanyId, Code = i.Code, Name = i.Name, Unit = i.Unit, Kind = i.Kind, Barcode = i.Barcode,
+        SalesPrice = i.SalesPrice, VatRate = i.VatRate, IsActive = i.IsActive,
+    };
+
+    protected override async Task LoadAsync()
+    {
+        _warehouses = await S.Run(s => s.Inventory.WarehousesAsync(S.CompanyId));
+        if (_warehouses.All(w => w.Id != _target)) _target = _warehouses.FirstOrDefault()?.Id ?? 0;
+        if (_warehouses.All(w => w.Id != _warehouseFilter)) _warehouseFilter = 0;
+        _items = await S.Run(s => s.Inventory.ItemsAsync(S.CompanyId));
+        if (_item.CompanyId != S.CompanyId) _item = new Item { CompanyId = S.CompanyId };
+        await LoadStockAsync();
+    }
+
+    private async Task LoadStockAsync()
+    {
+        int? wh = _warehouseFilter == 0 ? null : _warehouseFilter;
+        _stock = await S.Run(s => s.Inventory.BalancesAsync(S.CompanyId, _asOf, wh));
+        _stockRow = _stock.FirstOrDefault(r => r.ItemId == _stockRow?.ItemId && r.WarehouseId == _stockRow?.WarehouseId);
+    }
+
+    private async Task SaveItemAsync()
+    {
+        var form = CopyItem(_item);
+        form.CompanyId = S.CompanyId;
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                var saved = await S.Run(async s =>
+                {
+                    var item = form;
+                    if (form.Id != 0)
+                    {
+                        item = await s.Db.Items.SingleAsync(x => x.Id == form.Id && x.CompanyId == form.CompanyId);
+                        s.Db.Entry(item).CurrentValues.SetValues(form);
+                    }
+                    return await s.Inventory.SaveItemAsync(item);
+                });
+                _item = CopyItem(saved);
+            }, "Артикулът е записан."))
+            _items = await S.Run(s => s.Inventory.ItemsAsync(S.CompanyId));
+    }
+
+    private async Task IssueAsync()
+    {
+        var row = _stockRow!;
+        var qty = _qty;
+        var date = _asOf;
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                if (qty <= 0) throw new ValidationFailedException(["Въведете количество."]);
+                await S.Run(async s =>
+                {
+                    var expense = await s.Accounts.GetByCodeAsync(S.CompanyId, "601");
+                    await s.Inventory.IssueAsync(S.CompanyId, row.WarehouseId, row.ItemId, qty, date, expense.Id, s.Ledger, "Изписване от склад");
+                });
+            }, "Количеството е изписано."))
+            await LoadStockAsync();
+    }
+
+    private async Task TransferAsync()
+    {
+        var row = _stockRow!;
+        var qty = _qty;
+        var date = _asOf;
+        var target = _target;
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                if (qty <= 0) throw new ValidationFailedException(["Въведете количество."]);
+                await S.Run(s => s.Inventory.TransferAsync(S.CompanyId, row.WarehouseId, target, row.ItemId, qty, date));
+            }, "Количеството е прехвърлено."))
+            await LoadStockAsync();
+    }
+
+    private async Task AddWarehouseAsync()
+    {
+        var name = _newWarehouse.Trim();
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(async s =>
+                {
+                    s.Db.Warehouses.Add(new Warehouse { CompanyId = S.CompanyId, Name = name });
+                    await s.Db.SaveChangesAsync();
+                });
+            }, "Складът е добавен."))
+        {
+            _newWarehouse = "";
+            await LoadAsync();
+        }
+    }
+}

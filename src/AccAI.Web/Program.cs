@@ -59,6 +59,8 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
     o.KnownProxies.Clear();
 });
 
+// SAF-T files are checked against the schema in this folder; the server administrator puts NAP's newest XSD there.
+AccAI.Data.Saft.NapSchemaStore.Folder = config["Saft:SchemaFolder"] ?? Path.Combine(builder.Environment.ContentRootPath, "nap");
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<AppSession>();
 builder.Services.AddSingleton<AssistantUsage>();

@@ -1,0 +1,100 @@
+@page "/closing"
+@inherits AppPage
+@using AccAI.Core.Closing
+@using AccAI.Printing
+<PageTitle>Годишно приключване · AccAI</PageTitle>
+<h1>Годишно приключване и финансов отчет</h1>
+<Errors List="ErrorList" Notice="@Notice" />
+<div class="toolbar">
+    <label>Година<input type="number" @bind="_year" @bind:after="LoadAsync" style="width:90px" /></label>
+    <button disabled="@(_balance.Count == 0)" @onclick="PdfAsync">Отчет в PDF</button>
+    <button disabled="@(_balance.Count == 0)" @onclick="ExcelAsync">Отчет в Excel</button>
+</div>
+<div class="card" style="margin-bottom:12px">
+    <b>Корпоративен данък (ЗКПО)</b>
+    <div class="toolbar" style="margin-top:6px">
+        <label>Други увеличения<input type="number" step="0.01" @bind="_increases" style="width:120px" /></label>
+        <label>Други намаления<input type="number" step="0.01" @bind="_decreases" style="width:120px" /></label>
+        <label>Пренесени данъчни загуби<input type="number" step="0.01" @bind="_losses" style="width:120px" /></label>
+        <button @onclick="TaxAsync">Изчисли данъка</button>
+        @if (S.CanEdit)
+        {
+            <button class="primary" disabled="@(_fy is not { IsClosed: false } || Busy)" @onclick="CloseAsync">Приключи годината</button>
+            <button disabled="@(_fy is not { IsClosed: true } || Busy)" @onclick="ReopenAsync">Отвори годината</button>
+        }
+    </div>
+    <p>@_status</p>
+</div>
+<div style="display:grid; grid-template-columns: 1fr 1fr; gap:16px; align-items:start">
+    <div>
+        <h2>Счетоводен баланс</h2>
+        <StatementTable Lines="_balance" Year="_year" />
+    </div>
+    <div>
+        <h2>Отчет за приходите и разходите</h2>
+        <StatementTable Lines="_income" Year="_year" />
+    </div>
+</div>
+
+@code {
+    private int _year = DateTime.Today.Month <= 6 ? DateTime.Today.Year - 1 : DateTime.Today.Year;
+    private List<StatementLine> _balance = [], _income = [];
+    private FiscalYear? _fy;
+    private decimal _increases, _decreases, _losses;
+    private string _status = "";
+
+    private YearEndInputs Inputs => new(_increases, _decreases, _losses);
+
+    protected override async Task LoadAsync()
+    {
+        if (_year < 2000) return;
+        var (c, y) = (S.CompanyId, _year);
+        (_balance, _income) = await S.Run(s => s.Closing.StatementsAsync(c, y));
+        _fy = await S.Run(s => s.Db.FiscalYears.AsNoTracking().SingleOrDefaultAsync(f => f.CompanyId == c && f.Year == y));
+        var assets = _balance.Single(l => l.Key == "A.T").Current;
+        var liabilities = _balance.Single(l => l.Key == "P.T").Current;
+        _status = _fy is null ? $"Няма финансова {y} година." :
+            (_fy.IsClosed ? "Годината е приключена. " : "") +
+            (assets == liabilities ? "Балансът е равен." : $"Внимание: активът ({Money(assets)}) и пасивът ({Money(liabilities)}) се различават.");
+    }
+
+    private async Task TaxAsync()
+    {
+        var (c, y, inputs) = (S.CompanyId, _year, Inputs);
+        await TryAsync(async () =>
+        {
+            var t = await S.Run(s => s.Closing.TaxAsync(c, y, inputs));
+            _status = $"Счетоводен резултат {Money(t.AccountingResult)}; + счетоводна амортизация {Money(t.AccountingDepreciation)}; " +
+                      $"- данъчна амортизация {Money(t.TaxDepreciation)}; + увеличения {Money(t.OtherIncreases)}; - намаления {Money(t.OtherDecreases)} " +
+                      $"= данъчен резултат {Money(t.TaxResult)}. Облагаема печалба {Money(t.TaxableProfit)}. Данък 10%: {Money(t.Tax)}.";
+        });
+    }
+
+    private async Task CloseAsync()
+    {
+        var (c, y, inputs) = (S.CompanyId, _year, Inputs);
+        if (!await ConfirmAsync($"Приключване на {y} г.? Ще се начисли данъкът, ще се закрият приходите и разходите, " +
+                                "годината ще се заключи и резултатът ще се прехвърли в следващата година.")) return;
+        if (await TryAsync(async () => { S.RequireEdit(); await S.Run(s => s.Closing.CloseYearAsync(c, y, inputs)); }, $"{y} г. е приключена.")) await LoadAsync();
+    }
+
+    private async Task ReopenAsync()
+    {
+        var (c, y) = (S.CompanyId, _year);
+        if (!await ConfirmAsync($"Отваряне на {y} г.? Статиите по приключването ще бъдат сторнирани.")) return;
+        if (await TryAsync(async () => { S.RequireEdit(); await S.Run(s => s.Closing.ReopenYearAsync(c, y)); }, $"{y} г. е отворена.")) await LoadAsync();
+    }
+
+    private Task PdfAsync() => DownloadAsync($"Финансов отчет {_year}.pdf",
+        StatementsPdf.Render(S.Company!, _year, _balance, _income, S.User?.FullName), "application/pdf");
+
+    private async Task ExcelAsync()
+    {
+        var y = _year;
+        var columns = new ExcelExport.Column[] { new("Статия", "Title"), new($"{y} г.", "Current"), new($"{y - 1} г.", "Previous") };
+        var name = S.Company!.Name;
+        const string xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        await DownloadAsync($"Счетоводен баланс {y}.xlsx", ExcelExport.Write($"Счетоводен баланс {y} - {name}", _balance, columns), xlsx);
+        await DownloadAsync($"ОПР {y}.xlsx", ExcelExport.Write($"Отчет за приходите и разходите {y} - {name}", _income, columns), xlsx);
+    }
+}
