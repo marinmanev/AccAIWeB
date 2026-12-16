@@ -1,0 +1,42 @@
+@page "/trial-balance"
+@inherits AppPage
+@using AccAI.Printing
+<PageTitle>Оборотна ведомост · AccAI</PageTitle>
+<h1>Оборотна ведомост</h1>
+<Errors List="ErrorList" />
+<div class="toolbar">
+    <label>От<input type="date" @bind="_from" /></label>
+    <label>До<input type="date" @bind="_to" /></label>
+    <button class="primary" @onclick="LoadAsync">Покажи</button>
+    <button disabled="@(_rows.Count == 0)" @onclick="ExcelAsync">Excel</button>
+</div>
+<div class="table-wrap">
+    <table class="grid">
+        <thead><tr><th>Сметка</th><th>Наименование</th><th class="num">Нач. Дт</th><th class="num">Нач. Кт</th><th class="num">Обороти Дт</th><th class="num">Обороти Кт</th><th class="num">Кр. Дт</th><th class="num">Кр. Кт</th></tr></thead>
+        <tbody>
+            @foreach (var r in _rows)
+            {
+                <tr><td>@r.Code</td><td>@r.Name</td><td class="num">@Money(r.OpeningDebit)</td><td class="num">@Money(r.OpeningCredit)</td>
+                    <td class="num">@Money(r.TurnoverDebit)</td><td class="num">@Money(r.TurnoverCredit)</td><td class="num">@Money(r.ClosingDebit)</td><td class="num">@Money(r.ClosingCredit)</td></tr>
+            }
+            @if (_rows.Count > 0)
+            {
+                <tr class="total"><td></td><td>Общо</td><td class="num">@Money(_rows.Sum(r => r.OpeningDebit))</td><td class="num">@Money(_rows.Sum(r => r.OpeningCredit))</td>
+                    <td class="num">@Money(_rows.Sum(r => r.TurnoverDebit))</td><td class="num">@Money(_rows.Sum(r => r.TurnoverCredit))</td>
+                    <td class="num">@Money(_rows.Sum(r => r.ClosingDebit))</td><td class="num">@Money(_rows.Sum(r => r.ClosingCredit))</td></tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private DateOnly _from = new(DateTime.Today.Year, DateTime.Today.Month, 1), _to = DateOnly.FromDateTime(DateTime.Today);
+    private List<AccAI.Core.Ledger.TrialBalanceRow> _rows = [];
+
+    protected override async Task LoadAsync() =>
+        _rows = await S.Run(s => s.Ledger.TrialBalanceAsync(S.CompanyId, _from, _to));
+
+    private Task ExcelAsync() => DownloadAsync($"Оборотна ведомост {_from:yyyy-MM-dd} - {_to:yyyy-MM-dd}.xlsx",
+        ExcelExport.Write($"Оборотна ведомост {Date(_from)} – {Date(_to)}", _rows),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+}

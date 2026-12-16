@@ -1,0 +1,104 @@
+@inherits AppPage
+@using AccAI.Printing
+<h1>@(Direction == DocumentDirection.Sale ? "Продажби" : "Покупки")</h1>
+<Errors List="ErrorList" Notice="@Notice" />
+<div class="toolbar">
+    <label>От<input type="date" @bind="_from" @bind:after="LoadAsync" /></label>
+    <label>До<input type="date" @bind="_to" @bind:after="LoadAsync" /></label>
+    @if (S.CanEdit)
+    {
+        <button class="primary" @onclick="() => Open(0)">Нов документ</button>
+        <button disabled="@(_selected is not { Status: DocumentStatus.Draft } || Busy)" @onclick="PostAsync">Осчетоводи</button>
+        <button disabled="@(_selected is not { Status: DocumentStatus.Posted } || Busy)" @onclick="CancelAsync">Анулирай</button>
+    }
+    <button disabled="@(_selected == null)" @onclick="() => Open(_selected!.Id)">Отвори</button>
+    @if (Direction == DocumentDirection.Sale)
+    {
+        <button disabled="@(_selected is not { Status: not DocumentStatus.Draft })" @onclick="PdfAsync">Печат (PDF)</button>
+    }
+</div>
+<div class="table-wrap">
+    <table class="grid">
+        <thead><tr><th>Вид</th><th>Номер</th><th>Дата</th><th>Контрагент</th><th class="num">Без ДДС</th><th class="num">ДДС</th><th class="num">Общо</th><th>Статус</th></tr></thead>
+        <tbody>
+            @foreach (var d in _docs)
+            {
+                <tr class="clickable @(d == _selected ? "selected" : "")" @onclick="() => _selected = d" @ondblclick="() => Open(d.Id)">
+                    <td>@DocumentService.TypeName(d.Type)</td><td>@d.Number</td><td>@Date(d.IssueDate)</td><td>@d.Contact?.Name</td>
+                    <td class="num">@Money(d.NetAmount)</td><td class="num">@Money(d.VatAmount)</td><td class="num">@Money(d.TotalAmount)</td>
+                    <td><span class="badge @(d.Status == DocumentStatus.Posted ? "ok" : d.Status == DocumentStatus.Draft ? "warn" : "")">@Labels.Status(d.Status)</span></td>
+                </tr>
+            }
+        </tbody>
+        @if (_docs.Count > 0)
+        {
+            var live = _docs.Where(d => d.Status != DocumentStatus.Cancelled).ToList();
+            <tfoot><tr class="total"><td colspan="4">Общо без анулираните (@live.Count)</td>
+                <td class="num">@Money(live.Sum(d => d.NetAmount))</td><td class="num">@Money(live.Sum(d => d.VatAmount))</td><td class="num">@Money(live.Sum(d => d.TotalAmount))</td><td></td></tr></tfoot>
+        }
+    </table>
+</div>
+@if (_docs.Count == 0) { <p class="muted">Няма документи за периода.</p> }
+
+@if (_openId != null)
+{
+    <DocumentDialog Direction="Direction" DocumentId="_openId.Value" OnClose="() => _openId = null" OnSaved="SavedAsync" />
+}
+
+@code {
+    [Parameter] public DocumentDirection Direction { get; set; }
+
+    private List<Document> _docs = [];
+    private Document? _selected;
+    private int? _openId;
+    private DateOnly _from = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateOnly _to = new DateOnly(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(1).AddDays(-1);
+
+    protected override async Task LoadAsync()
+    {
+        _docs = await S.Run(s => s.Documents.ListAsync(S.CompanyId, Direction, _from, _to));
+        _selected = _docs.FirstOrDefault(d => d.Id == _selected?.Id);
+    }
+
+    private void Open(int id) => _openId = id;
+
+    private async Task SavedAsync(string notice)
+    {
+        _openId = null;
+        Notice = notice;
+        await LoadAsync();
+    }
+
+    private async Task PostAsync()
+    {
+        var id = _selected!.Id;
+        if (await TryAsync(async () => { S.RequireEdit(); await S.Run(s => s.Documents.PostAsync(id)); }, "Документът е осчетоводен."))
+            await LoadAsync();
+    }
+
+    private async Task CancelAsync()
+    {
+        var doc = _selected!;
+        if (!await ConfirmAsync($"Анулиране на документ {doc.Number}? Статията ще бъде сторнирана.")) return;
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(s => s.Documents.CancelAsync(doc.Id, DateOnly.FromDateTime(DateTime.Today), "Анулиран от потребител"));
+            }, "Документът е анулиран."))
+            await LoadAsync();
+    }
+
+    private async Task PdfAsync()
+    {
+        var selected = _selected!;
+        byte[]? pdf = null;
+        if (!await TryAsync(async () => pdf = await S.Run(async s =>
+            {
+                var doc = await s.Documents.GetAsync(selected.Id);
+                var seller = await s.Db.Companies.SingleAsync(c => c.Id == doc.CompanyId);
+                var related = doc.RelatedDocumentId is { } rid ? await s.Db.Documents.FirstOrDefaultAsync(d => d.Id == rid) : null;
+                return InvoicePdf.Render(doc, seller, doc.Contact!, new InvoicePdf.Options(IssuedBy: S.User?.FullName, Related: related));
+            }))) return;
+        await DownloadAsync($"{DocumentService.TypeName(selected.Type)} {selected.Number}.pdf", pdf!, "application/pdf");
+    }
+}

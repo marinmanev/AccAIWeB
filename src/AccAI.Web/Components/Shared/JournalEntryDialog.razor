@@ -1,0 +1,75 @@
+@inherits AppPage
+
+<Modal Title="Нова счетоводна статия" Wide="true" OnClose="OnClose">
+    <ChildContent>
+        <Errors List="ErrorList" />
+        <div class="toolbar">
+            <label>Дата<input type="date" @bind="_date" /></label>
+            <label class="grow">Описание<input @bind="_description" /></label>
+        </div>
+        <table class="grid">
+            <thead><tr><th>Сметка</th><th>Контрагент</th><th class="num" style="width:130px">Дебит</th><th class="num" style="width:130px">Кредит</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var l in _lines)
+                {
+                    <tr>
+                        <td>
+                            <select @bind="l.AccountId">
+                                <option value="0">— изберете —</option>
+                                @foreach (var a in _accounts) { <option value="@a.Id">@a</option> }
+                            </select>
+                        </td>
+                        <td>
+                            <select @bind="l.ContactId">
+                                <option value="">—</option>
+                                @foreach (var c in _contacts) { <option value="@c.Id">@c.Name</option> }
+                            </select>
+                        </td>
+                        <td><input type="number" step="0.01" class="right" @bind="l.Debit" /></td>
+                        <td><input type="number" step="0.01" class="right" @bind="l.Credit" /></td>
+                        <td><button class="icon" title="Премахни реда" @onclick="() => _lines.Remove(l)">✕</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        <div class="toolbar" style="margin-top:8px">
+            <button @onclick="() => _lines.Add(new JournalLine())">+ Ред</button>
+            <span class="muted">Дебит <b>@Money(_lines.Sum(l => l.Debit))</b> · Кредит <b>@Money(_lines.Sum(l => l.Credit))</b> · Разлика <b>@Money(_lines.Sum(l => l.Debit - l.Credit))</b></span>
+        </div>
+    </ChildContent>
+    <Footer>
+        <button class="primary" disabled="@Busy" @onclick="PostAsync">Осчетоводи</button>
+        <button @onclick="OnClose">Отказ</button>
+    </Footer>
+</Modal>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnPosted { get; set; }
+
+    private List<Account> _accounts = [];
+    private List<Contact> _contacts = [];
+    private readonly List<JournalLine> _lines = [new(), new()];
+    private DateOnly _date = DateOnly.FromDateTime(DateTime.Today);
+    private string _description = "";
+
+    protected override async Task LoadAsync()
+    {
+        _accounts = (await S.Run(s => s.Accounts.ListAsync(S.CompanyId))).Where(a => a.AllowPosting && a.IsActive).ToList();
+        _contacts = await S.Run(s => s.Contacts.SearchAsync(S.CompanyId));
+    }
+
+    private async Task PostAsync()
+    {
+        var entry = new JournalEntry
+        {
+            CompanyId = S.CompanyId,
+            Date = _date,
+            Description = _description.Trim(),
+            Lines = _lines.Where(l => l.AccountId != 0)
+                .Select(l => new JournalLine { AccountId = l.AccountId, ContactId = l.ContactId, Debit = l.Debit, Credit = l.Credit }).ToList(),
+        };
+        if (await TryAsync(async () => { S.RequireEdit(); await S.Run(s => s.Ledger.PostAsync(entry)); }))
+            await OnPosted.InvokeAsync();
+    }
+}

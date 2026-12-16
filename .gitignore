@@ -7,3 +7,5 @@ publish/
 *.db-shm
 *.db-wal
 TestResults/
+keys/
+accai-web.db*

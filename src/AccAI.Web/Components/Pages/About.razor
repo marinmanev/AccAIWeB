@@ -1,0 +1,10 @@
+@page "/about"
+@inherits AppPage
+<PageTitle>За програмата · AccAI</PageTitle>
+<h1>За програмата</h1>
+<p><b>AccAI Web</b> @typeof(Program).Assembly.GetName().Version?.ToString(3)</p>
+<p>Счетоводна програма за счетоводители в България, с вграден AI асистент. Уеб версията на настолната програма AccAI.</p>
+<p><b>AccAI никога не подава нищо към НАП сама.</b> Тя изготвя официалните файлове, а вие ги качвате в портала на НАП с електронния си подпис.</p>
+<p>Офис: <b>@S.Office?.Name</b></p>
+<p><a href="/legal/terms" target="_blank">Условия за ползване</a> · <a href="/legal/privacy" target="_blank">Политика за поверителност</a></p>
+@code { protected override bool NeedsCompany => false; }

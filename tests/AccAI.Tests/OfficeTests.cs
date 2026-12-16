@@ -121,4 +121,38 @@ public class OfficeTests
         var ana = (await users.ListAsync()).Single(u => u.UserName == "ana@example.com");
         await Assert.ThrowsAsync<ValidationFailedException>(() => users.UpdateAsync(ana.Id, "Ана", UserRole.Accountant, true));
     }
+
+    [Fact]
+    public async Task An_office_cannot_post_to_another_offices_accounts_or_overwrite_its_rows()
+    {
+        var (t, a, b) = await TwoOfficesAsync();
+        await using var _t = t;
+        await using var dbB = t.NewContext(new OfficeUser("boris@example.com", b.Id));
+        var companyB = await AddCompanyAsync(dbB, "Бета ЕООД", "831641791");
+        var contactB = await new ContactService(dbB).SaveAsync(new Contact { CompanyId = companyB.Id, Name = "Клиент на Б", Eik = "121684727", IsCustomer = true });
+        var cashB = await new AccountService(dbB).GetByCodeAsync(companyB.Id, "501");
+
+        await using var dbA = t.NewContext(new OfficeUser("ana@example.com", a.Id));
+        var companyA = await AddCompanyAsync(dbA, "Алфа ООД", "121684727");
+        var accounts = new AccountService(dbA);
+        var capital = await accounts.GetByCodeAsync(companyA.Id, "101");
+
+        // A journal line pointing at the other office's cash account.
+        await using var post = t.NewContext(new OfficeUser("ana@example.com", a.Id));
+        var entry = new JournalEntry
+        {
+            CompanyId = companyA.Id, Date = new DateOnly(2026, 3, 1), Description = "Подхвърлена сметка",
+            Lines = [new JournalLine { AccountId = cashB.Id, Debit = 100 }, new JournalLine { AccountId = capital.Id, Credit = 100 }],
+        };
+        await Assert.ThrowsAnyAsync<Exception>(() => new LedgerService(post).PostAsync(entry));
+
+        // Overwriting the other office's contact by its id, through an untracked update.
+        await using var upd = t.NewContext(new OfficeUser("ana@example.com", a.Id));
+        upd.Contacts.Update(new Contact { Id = contactB.Id, CompanyId = companyA.Id, Name = "Пренаписан", Eik = "121684727" });
+        await Assert.ThrowsAnyAsync<Exception>(() => upd.SaveChangesAsync());
+
+        await using var check = t.NewContext();
+        Assert.Equal("Клиент на Б", (await check.Contacts.SingleAsync(c => c.Id == contactB.Id)).Name);
+        Assert.False(await check.JournalEntries.AnyAsync(e => e.Description == "Подхвърлена сметка"));
+    }
 }

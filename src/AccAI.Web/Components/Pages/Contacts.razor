@@ -1,0 +1,93 @@
+@page "/contacts"
+@inherits AppPage
+<PageTitle>Контрагенти · AccAI</PageTitle>
+<h1>Контрагенти</h1>
+<Errors List="ErrorList" Notice="@Notice" />
+<div style="display:grid; grid-template-columns: 1fr 340px; gap: 16px; align-items:start">
+    <div>
+        <div class="toolbar">
+            <label class="grow">Търсене<input @bind="_search" @bind:after="LoadAsync" placeholder="име, ЕИК или ДДС номер" /></label>
+            @if (S.CanEdit) { <button @onclick="New">Нов контрагент</button> }
+        </div>
+        <div class="table-wrap">
+            <table class="grid">
+                <thead><tr><th>Име</th><th>ЕИК</th><th>ДДС номер</th><th>Град</th><th>Клиент</th><th>Доставчик</th></tr></thead>
+                <tbody>
+                    @foreach (var c in _contacts)
+                    {
+                        <tr class="clickable @(c.Id == _form.Id ? "selected" : "")" @onclick="() => Edit(c)">
+                            <td>@c.Name</td><td>@c.Eik</td><td>@c.VatNumber</td><td>@c.City</td><td>@(c.IsCustomer ? "да" : "")</td><td>@(c.IsSupplier ? "да" : "")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <div class="card">
+        <h2 style="margin-top:0">@(_form.Id == 0 ? "Нов контрагент" : "Редакция")</h2>
+        <fieldset disabled="@(!S.CanEdit)" style="border:0;padding:0;margin:0">
+            <label>Име<input @bind="_form.Name" /></label>
+            <label class="check"><input type="checkbox" @bind="_form.IsPerson" /> Физическо лице</label>
+            <label>ЕИК / ЕГН<input @bind="_form.Eik" /></label>
+            <label>ДДС номер<input @bind="_form.VatNumber" /></label>
+            <label>Държава (код)<input @bind="_form.Country" maxlength="2" /></label>
+            <label>Град<input @bind="_form.City" /></label>
+            <label>Адрес<input @bind="_form.Address" /></label>
+            <label>МОЛ<input @bind="_form.Manager" /></label>
+            <label>Имейл<input @bind="_form.Email" /></label>
+            <label>Телефон<input @bind="_form.Phone" /></label>
+            <label>IBAN<input @bind="_form.Iban" /></label>
+            <label class="check"><input type="checkbox" @bind="_form.IsCustomer" /> Клиент</label>
+            <label class="check"><input type="checkbox" @bind="_form.IsSupplier" /> Доставчик</label>
+            <div class="toolbar" style="margin-top:12px">
+                <button class="primary" disabled="@Busy" @onclick="SaveAsync">Запиши</button>
+            </div>
+        </fieldset>
+    </div>
+</div>
+
+@code {
+    private List<Contact> _contacts = [];
+    private Contact _form = new();
+    private string _search = "";
+
+    protected override async Task LoadAsync()
+    {
+        _contacts = await S.Run(s => s.Contacts.SearchAsync(S.CompanyId, _search));
+        if (_form.CompanyId != S.CompanyId) New();
+    }
+
+    private void New() => _form = new Contact { CompanyId = S.CompanyId, IsCustomer = true };
+
+    private void Edit(Contact c) => _form = Copy(c);
+
+    private static Contact Copy(Contact c) => new()
+    {
+        Id = c.Id, CompanyId = c.CompanyId, Name = c.Name, IsPerson = c.IsPerson, Eik = c.Eik, VatNumber = c.VatNumber, Country = c.Country,
+        City = c.City, Address = c.Address, Manager = c.Manager, Email = c.Email, Phone = c.Phone, Iban = c.Iban,
+        IsCustomer = c.IsCustomer, IsSupplier = c.IsSupplier, IsActive = c.IsActive,
+    };
+
+    private async Task SaveAsync()
+    {
+        var form = Copy(_form);
+        form.CompanyId = S.CompanyId;
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                var saved = await S.Run(async s =>
+                {
+                    var c = form;
+                    if (form.Id != 0)
+                    {
+                        // Load the stored row and copy the fields over it, so only this office's contact can change.
+                        c = await s.Db.Contacts.SingleAsync(x => x.Id == form.Id && x.CompanyId == form.CompanyId);
+                        s.Db.Entry(c).CurrentValues.SetValues(form);
+                    }
+                    return await s.Contacts.SaveAsync(c);
+                });
+                _form = Copy(saved);
+            }, "Контрагентът е записан."))
+            await LoadAsync();
+    }
+}

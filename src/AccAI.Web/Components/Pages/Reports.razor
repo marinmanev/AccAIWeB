@@ -1,0 +1,104 @@
+@page "/reports"
+@inherits AppPage
+@using System.Collections
+@using System.Reflection
+@using AccAI.Printing
+<PageTitle>Справки · AccAI</PageTitle>
+<h1>Справки</h1>
+<Errors List="ErrorList" />
+<div class="toolbar">
+    <label>Справка
+        <select @bind="_index">
+            @for (var i = 0; i < AllReports.Length; i++) { <option value="@i">@AllReports[i].Title</option> }
+        </select>
+    </label>
+    <label>От<input type="date" @bind="_from" /></label>
+    <label>До<input type="date" @bind="_to" /></label>
+    <button class="primary" disabled="@Busy" @onclick="ShowAsync">Покажи</button>
+    <button disabled="@(_rows == null)" @onclick="ExcelAsync">Експорт в Excel</button>
+</div>
+@if (_rows != null)
+{
+    <div class="table-wrap">
+        <table class="grid">
+            <thead><tr>@foreach (var p in _props) { <th class="@(IsNumber(p) ? "num" : "")">@Headers.GetValueOrDefault(p.Name, p.Name)</th> }</tr></thead>
+            <tbody>
+                @foreach (var row in _rows)
+                {
+                    <tr>@foreach (var p in _props) { <td class="@(IsNumber(p) ? "num" : "")">@Format(p.GetValue(row))</td> }</tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (_rows.Count == 0) { <p class="muted">Няма данни за периода.</p> }
+}
+
+@code {
+    private sealed record Report(string Title, Func<Services, int, DateOnly, DateOnly, Task<IList>> Load);
+
+    private static readonly Report[] AllReports =
+    [
+        new("Оборотна ведомост", async (s, c, f, t) => await s.Ledger.TrialBalanceAsync(c, f, t)),
+        new("Хронологичен регистър", async (s, c, f, t) => await s.Reports.GeneralJournalAsync(c, f, t)),
+        new("Дневник на продажбите (документи)", async (s, c, f, t) => await s.Reports.DocumentRegisterAsync(c, DocumentDirection.Sale, f, t)),
+        new("Дневник на покупките (документи)", async (s, c, f, t) => await s.Reports.DocumentRegisterAsync(c, DocumentDirection.Purchase, f, t)),
+        new("Салда по клиенти (411)", async (s, c, f, t) => await s.Reports.ContactBalancesAsync(c, "411", t)),
+        new("Салда по доставчици (401)", async (s, c, f, t) => await s.Reports.ContactBalancesAsync(c, "401", t)),
+        new("Възрастов анализ на вземанията", async (s, c, f, t) => await s.Reports.AgingAsync(c, PaymentDirection.Receipt, t)),
+        new("Възрастов анализ на задълженията", async (s, c, f, t) => await s.Reports.AgingAsync(c, PaymentDirection.Disbursement, t)),
+    ];
+
+    /// <summary>Bulgarian column titles for the report record properties.</summary>
+    private static readonly Dictionary<string, string> Headers = new()
+    {
+        ["Code"] = "Сметка", ["Name"] = "Наименование", ["OpeningDebit"] = "Нач. Дт", ["OpeningCredit"] = "Нач. Кт",
+        ["TurnoverDebit"] = "Обороти Дт", ["TurnoverCredit"] = "Обороти Кт", ["ClosingDebit"] = "Кр. Дт", ["ClosingCredit"] = "Кр. Кт",
+        ["Contact"] = "Контрагент", ["Eik"] = "ЕИК", ["Debit"] = "Дебит", ["Credit"] = "Кредит", ["Balance"] = "Салдо",
+        ["Document"] = "Документ", ["IssueDate"] = "Дата", ["DueDate"] = "Падеж", ["DaysOverdue"] = "Дни просрочие",
+        ["NotDue"] = "Непадежирали", ["Days1To30"] = "1-30 дни", ["Days31To60"] = "31-60 дни", ["Days61To90"] = "61-90 дни",
+        ["Over90"] = "Над 90 дни", ["Total"] = "Общо", ["Date"] = "Дата", ["Type"] = "Вид", ["Number"] = "Номер",
+        ["VatNumber"] = "ДДС №", ["Net"] = "Данъчна основа", ["Vat"] = "ДДС", ["Status"] = "Статус", ["Entry"] = "Статия",
+        ["Description"] = "Описание", ["Account"] = "Сметка",
+    };
+
+    private int _index;
+    private DateOnly _from = new(DateTime.Today.Year, 1, 1), _to = DateOnly.FromDateTime(DateTime.Today);
+    private IList? _rows;
+    private PropertyInfo[] _props = [];
+
+    protected override Task LoadAsync()
+    {
+        _rows = null;
+        return Task.CompletedTask;
+    }
+
+    private async Task ShowAsync()
+    {
+        var report = AllReports[_index];
+        await TryAsync(async () =>
+        {
+            _rows = await S.Run(s => report.Load(s, S.CompanyId, _from, _to));
+            _props = _rows.GetType().GetGenericArguments()[0].GetProperties();
+        });
+    }
+
+    private static bool IsNumber(PropertyInfo p) => p.PropertyType == typeof(decimal) || p.PropertyType == typeof(int) || p.PropertyType == typeof(decimal?);
+
+    private static string Format(object? v) => v switch
+    {
+        decimal d => Money(d),
+        DateOnly d => Date(d),
+        null => "",
+        _ => v.ToString() ?? "",
+    };
+
+    private async Task ExcelAsync()
+    {
+        var report = AllReports[_index];
+        var type = _rows!.GetType().GetGenericArguments()[0];
+        var columns = type.GetProperties().Select(p => new ExcelExport.Column(Headers.GetValueOrDefault(p.Name, p.Name), p.Name)).ToList();
+        var write = typeof(ExcelExport).GetMethod(nameof(ExcelExport.Write))!.MakeGenericMethod(type);
+        var bytes = (byte[])write.Invoke(null, [$"{report.Title} - {S.Company!.Name}", _rows, columns])!;
+        await DownloadAsync($"{report.Title}.xlsx", bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    }
+}

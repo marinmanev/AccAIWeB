@@ -1,0 +1,89 @@
+@page "/journal"
+@inherits AppPage
+<PageTitle>Дневник · AccAI</PageTitle>
+<h1>Дневник на счетоводните статии</h1>
+<Errors List="ErrorList" Notice="@Notice" />
+<div class="toolbar">
+    @if (S.CanEdit)
+    {
+        <button class="primary" @onclick="() => _new = true">Нова статия</button>
+        <button disabled="@(_selected == null || _selected.IsReversed || Busy)" @onclick="ReverseAsync">Сторно</button>
+    }
+    <label>От<input type="date" @bind="_from" @bind:after="LoadAsync" /></label>
+    <label>До<input type="date" @bind="_to" @bind:after="LoadAsync" /></label>
+    <label class="grow">Търсене<input @bind="_filter" @bind:event="oninput" placeholder="описание или номер" /></label>
+</div>
+<div class="table-wrap" style="max-height: calc(100vh - 470px)">
+    <table class="grid">
+        <thead><tr><th>№</th><th>Дата</th><th>Описание</th><th class="num">Сума</th><th>Сторнирана</th><th>Въвел</th></tr></thead>
+        <tbody>
+            @foreach (var e in Visible)
+            {
+                <tr class="clickable @(e == _selected ? "selected" : "")" @onclick="() => _selected = e">
+                    <td>@e.Number</td><td>@Date(e.Date)</td><td>@e.Description</td><td class="num">@Money(e.TotalDebit)</td>
+                    <td>@(e.IsReversed ? "да" : "")</td><td>@e.CreatedBy</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+@if (_entries.Count == Limit) { <p class="muted small">Показани са последните @Limit статии за периода.</p> }
+<h2>Редове на статията</h2>
+<table class="grid">
+    <thead><tr><th>Сметка</th><th>Контрагент</th><th class="num">Дебит</th><th class="num">Кредит</th></tr></thead>
+    <tbody>
+        @foreach (var l in _selected?.Lines ?? [])
+        {
+            <tr><td>@l.Account</td><td>@l.Contact?.Name</td><td class="num">@(l.Debit != 0 ? Money(l.Debit) : "")</td><td class="num">@(l.Credit != 0 ? Money(l.Credit) : "")</td></tr>
+        }
+    </tbody>
+</table>
+
+@if (_new)
+{
+    <JournalEntryDialog OnClose="() => _new = false" OnPosted="PostedAsync" />
+}
+
+@code {
+    private const int Limit = 1000;
+    private List<JournalEntry> _entries = [];
+    private JournalEntry? _selected;
+    private bool _new;
+    private DateOnly _from = new(DateTime.Today.Year, 1, 1), _to = new(DateTime.Today.Year, 12, 31);
+    private string _filter = "";
+
+    private IEnumerable<JournalEntry> Visible => _filter.Length == 0 ? _entries :
+        _entries.Where(e => e.Description.Contains(_filter, StringComparison.CurrentCultureIgnoreCase) || e.Number.ToString() == _filter);
+
+    protected override async Task LoadAsync()
+    {
+        var companyId = S.CompanyId;
+        _entries = await S.Run(s => s.Db.JournalEntries.AsNoTracking()
+            .Include(e => e.Lines).ThenInclude(l => l.Account)
+            .Include(e => e.Lines).ThenInclude(l => l.Contact)
+            .Where(e => e.CompanyId == companyId && e.Date >= _from && e.Date <= _to)
+            .OrderByDescending(e => e.Date).ThenByDescending(e => e.Number)
+            .Take(Limit).AsSplitQuery()
+            .ToListAsync());
+        _selected = _entries.FirstOrDefault(e => e.Id == _selected?.Id);
+    }
+
+    private async Task PostedAsync()
+    {
+        _new = false;
+        Notice = "Статията е осчетоводена.";
+        await LoadAsync();
+    }
+
+    private async Task ReverseAsync()
+    {
+        var entry = _selected!;
+        if (!await ConfirmAsync($"Сторниране на статия {entry.Number}?")) return;
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(s => s.Ledger.ReverseAsync(entry.Id, DateOnly.FromDateTime(DateTime.Today)));
+            }, $"Статия {entry.Number} е сторнирана."))
+            await LoadAsync();
+    }
+}

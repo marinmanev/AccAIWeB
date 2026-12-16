@@ -1,0 +1,66 @@
+@page "/accounts"
+@inherits AppPage
+<PageTitle>Сметкоплан · AccAI</PageTitle>
+<h1>Сметкоплан</h1>
+<Errors List="ErrorList" Notice="@Notice" />
+@if (S.CanEdit)
+{
+    <div class="toolbar">
+        <span>Подсметка на избраната: <b>@(_selected?.ToString() ?? "изберете сметка от таблицата")</b></span>
+        <label>Код<input @bind="_code" placeholder="напр. 503.1" style="width:110px" /></label>
+        <label class="grow">Наименование<input @bind="_name" /></label>
+        <button class="primary" disabled="@(_selected == null || Busy)" @onclick="AddAsync">Добави</button>
+    </div>
+}
+<div class="toolbar"><label class="grow">Търсене<input @bind="_filter" @bind:event="oninput" placeholder="код или име" /></label></div>
+<div class="table-wrap">
+    <table class="grid">
+        <thead><tr><th>Код</th><th>Наименование</th><th>Вид</th><th>Записвания</th><th>С контрагент</th></tr></thead>
+        <tbody>
+            @foreach (var a in Visible)
+            {
+                <tr class="clickable @(a == _selected ? "selected" : "") @(a.IsActive ? "" : "muted")" @onclick="() => _selected = a">
+                    <td>@a.Code</td><td>@a.Name</td><td>@TypeText(a.Type)</td>
+                    <td>@(a.AllowPosting ? "да" : "")</td><td>@(a.RequiresContact ? "да" : "")</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private List<Account> _accounts = [];
+    private Account? _selected;
+    private string _code = "", _name = "", _filter = "";
+
+    private IEnumerable<Account> Visible => _filter.Length == 0 ? _accounts :
+        _accounts.Where(a => a.Code.StartsWith(_filter, StringComparison.Ordinal) || a.Name.Contains(_filter, StringComparison.CurrentCultureIgnoreCase));
+
+    public static string TypeText(AccountType t) => t switch
+    {
+        AccountType.Active => "активна",
+        AccountType.Passive => "пасивна",
+        AccountType.ActivePassive => "активно-пасивна",
+        _ => "задбалансова",
+    };
+
+    protected override async Task LoadAsync()
+    {
+        _accounts = await S.Run(s => s.Accounts.ListAsync(S.CompanyId));
+        _selected = null;
+    }
+
+    private async Task AddAsync()
+    {
+        var parent = _selected!;
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(s => s.Accounts.AddSubAccountAsync(parent.Id, _code.Trim(), _name.Trim()));
+            }, "Подсметката е добавена."))
+        {
+            _code = _name = "";
+            await LoadAsync();
+        }
+    }
+}

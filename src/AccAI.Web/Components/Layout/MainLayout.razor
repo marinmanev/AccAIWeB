@@ -1,0 +1,127 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject AppSession S
+@inject NavigationManager Nav
+
+@if (!_ready)
+{
+    <div class="loading">Зареждане…</div>
+}
+else
+{
+    <div class="shell">
+        <header class="topbar">
+            <a href="/" class="brand"><img src="logo-header.png" alt="AccAI" /></a>
+            <div class="company-picker">
+                <label for="company">Фирма:</label>
+                @if (S.Companies.Count > 0)
+                {
+                    <select id="company" value="@S.Company?.Id" @onchange="e => S.SelectCompany(int.Parse((string)e.Value!))">
+                        @foreach (var c in S.Companies) { <option value="@c.Id">@c.Name</option> }
+                    </select>
+                }
+                @if (S.CanEdit)
+                {
+                    <button @onclick="() => _companyDialog = CompanyDialog.Mode.New">Нова фирма</button>
+                }
+                @if (S.Company != null)
+                {
+                    <button @onclick="() => _companyDialog = CompanyDialog.Mode.Edit">Данни за фирмата</button>
+                }
+            </div>
+            <nav class="topnav">
+                <NavLink href="/archive">Архив</NavLink>
+                @if (S.IsAdmin) { <NavLink href="/office">Офис и потребители</NavLink> }
+                <NavLink href="/about">За програмата</NavLink>
+            </nav>
+            <div class="user">
+                <span title="@S.User!.UserName">@(S.User!.FullName.Length > 0 ? S.User.FullName : S.User.UserName) (@Roles.Short(S.User.Role))</span>
+                <form method="post" action="/account/logout"><button type="submit" class="link">Изход</button></form>
+            </div>
+        </header>
+        <aside class="sidenav">
+            <NavLink href="/assistant">AI асистент</NavLink>
+            <NavLink href="/" Match="NavLinkMatch.All">Продажби</NavLink>
+            <NavLink href="/purchases">Покупки</NavLink>
+            <NavLink href="/bank">Каса и банка</NavLink>
+            <NavLink href="/inventory">Склад</NavLink>
+            <NavLink href="/assets">Дълготрайни активи</NavLink>
+            <NavLink href="/contacts">Контрагенти</NavLink>
+            <NavLink href="/journal">Дневник</NavLink>
+            <NavLink href="/trial-balance">Оборотна ведомост</NavLink>
+            <NavLink href="/vat">ДДС</NavLink>
+            <NavLink href="/payroll">Заплати</NavLink>
+            <NavLink href="/closing">Годишно приключване</NavLink>
+            <NavLink href="/saft">SAF-T</NavLink>
+            <NavLink href="/reports">Справки</NavLink>
+            <NavLink href="/accounts">Сметкоплан</NavLink>
+        </aside>
+        <main class="page">
+            @if (S.Company == null && !IsOfficePage)
+            {
+                <div class="empty">
+                    <h1>Добре дошли в AccAI</h1>
+                    @if (S.CanEdit)
+                    {
+                        <p>Създайте първата фирма, чиито книги ще водите, с бутона „Нова фирма“, или импортирайте фирма от архив на настолната програма в „Архив“.</p>
+                        <button class="primary" @onclick="() => _companyDialog = CompanyDialog.Mode.New">Нова фирма</button>
+                    }
+                    else
+                    {
+                        <p>В офиса още няма фирми. Помолете администратора да създаде фирма.</p>
+                    }
+                </div>
+            }
+            else
+            {
+                @Body
+            }
+        </main>
+    </div>
+
+    @if (_companyDialog != null)
+    {
+        <CompanyDialog DialogMode="_companyDialog.Value" OnClose="() => _companyDialog = null" />
+    }
+    @if (S.User!.MustChangePassword)
+    {
+        <ChangePasswordDialog />
+    }
+}
+
+@code {
+    private bool _ready;
+    private CompanyDialog.Mode? _companyDialog;
+
+    // Office, archive and about pages work without a company (e.g. importing the first one).
+    private bool IsOfficePage
+    {
+        get
+        {
+            var path = "/" + Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0];
+            return path is "/office" or "/archive" or "/about";
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        S.Changed += Refresh;
+        Nav.LocationChanged += OnLocationChanged;
+        if (!await S.EnsureLoadedAsync())
+        {
+            // Disabled user or office: drop the cookie.
+            Nav.NavigateTo("/account/signout", forceLoad: true);
+            return;
+        }
+        _ready = true;
+    }
+
+    private void Refresh() => InvokeAsync(StateHasChanged);
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => Refresh();
+
+    public void Dispose()
+    {
+        S.Changed -= Refresh;
+        Nav.LocationChanged -= OnLocationChanged;
+    }
+}

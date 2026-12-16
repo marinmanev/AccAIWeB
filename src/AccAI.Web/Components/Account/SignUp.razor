@@ -1,0 +1,36 @@
+@page "/account/signup"
+@inject SignUpOptions Options
+<PageTitle>Регистрация · AccAI</PageTitle>
+
+<h1>Регистрация на офис</h1>
+@if (!Options.Enabled)
+{
+    <div class="alert">Регистрацията на нови офиси временно е спряна.</div>
+}
+else
+{
+    <p class="muted">Безплатно. Вие ставате администратор на офиса и после добавяте колегите си.</p>
+    @if (Error is { Length: > 0 })
+    {
+        <div class="alert error"><ul>@foreach (var e in Error) { <li>@e</li> }</ul></div>
+    }
+    <form method="post" action="/account/signup">
+        <AntiforgeryToken />
+        <label>Име на счетоводния офис<input name="office" value="@OfficeName" required maxlength="200" /></label>
+        <label>Вашето име<input name="fullName" value="@FullName" required maxlength="200" autocomplete="name" /></label>
+        <label>Имейл (за вход)<input name="email" type="email" value="@Email" required maxlength="254" autocomplete="username" /></label>
+        <label>Парола (поне 8 символа)<input name="password" type="password" required minlength="8" autocomplete="new-password" /></label>
+        <label>Повторете паролата<input name="confirm" type="password" required minlength="8" autocomplete="new-password" /></label>
+        <label class="check"><input type="checkbox" name="terms" required />
+            Приемам <a href="/legal/terms" target="_blank">условията за ползване</a> и <a href="/legal/privacy" target="_blank">политиката за поверителност</a>.</label>
+        <button type="submit" class="primary wide">Регистрация</button>
+    </form>
+}
+<p class="muted">Вече имате регистрация? <a href="/account/login">Вход</a></p>
+
+@code {
+    [SupplyParameterFromQuery(Name = "office")] public string? OfficeName { get; set; }
+    [SupplyParameterFromQuery] public string? FullName { get; set; }
+    [SupplyParameterFromQuery] public string? Email { get; set; }
+    [SupplyParameterFromQuery] public string[]? Error { get; set; }
+}

@@ -1,0 +1,195 @@
+@page "/bank"
+@inherits AppPage
+@using AccAI.Core.Banking
+<PageTitle>Каса и банка · AccAI</PageTitle>
+<h1>Каса и банка</h1>
+<Errors List="ErrorList" Notice="@Notice" />
+<div class="toolbar">
+    <label>Сметка
+        <select @bind="_moneyId" @bind:after="LoadPaymentsAsync">
+            <option value="0">всички</option>
+            @foreach (var a in _money) { <option value="@a.Id">@a</option> }
+        </select>
+    </label>
+    <label>От<input type="date" @bind="_from" @bind:after="LoadPaymentsAsync" /></label>
+    <label>До<input type="date" @bind="_to" @bind:after="LoadPaymentsAsync" /></label>
+</div>
+<div class="toolbar">
+    @if (S.CanEdit)
+    {
+        <button class="primary" @onclick="() => Open(0, PaymentDirection.Receipt)">Нов приход</button>
+        <button class="primary" @onclick="() => Open(0, PaymentDirection.Disbursement)">Нов разход</button>
+        <button disabled="@(_selected is not { Status: PaymentStatus.Draft } || Busy)" @onclick="PostAsync">Осчетоводи</button>
+        <button disabled="@(_selected is not { Status: PaymentStatus.Posted } || Busy)" @onclick="CancelAsync">Анулирай</button>
+    }
+    <button disabled="@(_selected == null)" @onclick="() => Open(_selected!.Id, _selected.Direction)">Отвори</button>
+    @if (S.CanEdit)
+    {
+        <label class="button" title="Банково извлечение camt.053 (XML)">Импорт на извлечение (XML)
+            <InputFile accept=".xml" OnChange="ImportAsync" style="display:none" />
+        </label>
+    }
+</div>
+<div class="table-wrap">
+    <table class="grid">
+        <thead><tr><th>Дата</th><th>Номер</th><th>Вид</th><th>Контрагент</th><th>Основание</th><th class="num">Сума</th><th>Статус</th></tr></thead>
+        <tbody>
+            @foreach (var p in _payments)
+            {
+                <tr class="clickable @(p == _selected ? "selected" : "")" @onclick="() => _selected = p" @ondblclick="() => Open(p.Id, p.Direction)">
+                    <td>@Date(p.Date)</td><td>@p.Number</td><td>@(p.Direction == PaymentDirection.Receipt ? "приход" : "разход")</td>
+                    <td>@p.Contact?.Name</td><td>@p.Description</td><td class="num">@Money(p.Amount)</td>
+                    <td><span class="badge @(p.Status == PaymentStatus.Posted ? "ok" : p.Status == PaymentStatus.Draft ? "warn" : "")">@StatusText(p.Status)</span></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+@{
+    var posted = _payments.Where(p => p.Status == PaymentStatus.Posted).ToList();
+    var inflow = posted.Where(p => p.Direction == PaymentDirection.Receipt).Sum(p => p.Amount);
+    var outflow = posted.Where(p => p.Direction == PaymentDirection.Disbursement).Sum(p => p.Amount);
+    var drafts = _payments.Count(p => p.Status == PaymentStatus.Draft);
+}
+<p><b>Постъпления @Money(inflow) · Плащания @Money(outflow) · Нетно @Money(inflow - outflow)</b>@if (drafts > 0) { <span class="muted"> · Чернови за преглед: @drafts</span> }</p>
+
+@if (_open != null)
+{
+    <PaymentDialog Direction="_open.Value.Direction" PaymentId="_open.Value.Id" DefaultMoneyAccountId="@(_moneyId == 0 ? null : _moneyId)"
+                   OnClose="() => _open = null" OnSaved="SavedAsync" />
+}
+@if (_imported != null)
+{
+    <Modal Title="Импорт на банково извлечение" Wide="true" OnClose="CloseImportAsync">
+        <ChildContent>
+            <p>Прочетени @_imported.Count движения: @_imported.Count(l => l.Line.FullyMatched) с пълно съвпадение,
+               @_imported.Count(l => !l.Line.AlreadyImported && !l.Line.FullyMatched) за преглед, @_imported.Count(l => l.Line.AlreadyImported) вече импортирани.
+               Всички нови са записани като чернови в „Каса и банка“.</p>
+            <table class="grid">
+                <thead><tr><th>Дата</th><th class="num">Сума</th><th>Наредител / получател</th><th>Основание</th><th>Разпознато</th><th>Резултат</th></tr></thead>
+                <tbody>
+                    @foreach (var r in _imported)
+                    {
+                        <tr><td>@Date(r.Line.Transaction.BookingDate)</td><td class="num">@Money(r.Line.Transaction.Amount)</td><td>@r.Line.Transaction.CounterpartyName</td>
+                            <td>@r.Line.Transaction.Reference</td>
+                            <td>@(r.Line.Suggestions.Count == 0 ? "няма" : string.Join("; ", r.Line.Suggestions.Select(s => $"{s.Item.Number} {Money(s.Amount)} ({s.Reason})")))</td>
+                            <td>@r.State</td></tr>
+                    }
+                </tbody>
+            </table>
+        </ChildContent>
+        <Footer>
+            <button class="primary" disabled="@(_postedMatched || !_imported.Any(r => r.Line.FullyMatched))" @onclick="PostMatchedAsync">Осчетоводи пълните съвпадения</button>
+            <button @onclick="CloseImportAsync">Затвори</button>
+        </Footer>
+    </Modal>
+}
+
+@code {
+    private sealed class ImportRow(ImportedLine line)
+    {
+        public ImportedLine Line { get; } = line;
+        public string State { get; set; } = line.AlreadyImported ? "вече импортиран" : line.FullyMatched ? "пълно съвпадение" : "за преглед";
+    }
+
+    private List<Account> _money = [];
+    private List<Payment> _payments = [];
+    private Payment? _selected;
+    private int _moneyId;
+    private (int Id, PaymentDirection Direction)? _open;
+    private List<ImportRow>? _imported;
+    private bool _postedMatched;
+    private DateOnly _from = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateOnly _to = new DateOnly(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(1).AddDays(-1);
+
+    public static string StatusText(PaymentStatus s) => s switch
+    {
+        PaymentStatus.Draft => "чернова",
+        PaymentStatus.Posted => "осчетоводено",
+        _ => "анулирано",
+    };
+
+    protected override async Task LoadAsync()
+    {
+        var accounts = await S.Run(s => s.Accounts.ListAsync(S.CompanyId));
+        _money = accounts.Where(a => a.Section == 5 && a.AllowPosting && a.IsActive).ToList();
+        if (_money.All(a => a.Id != _moneyId)) _moneyId = _money.FirstOrDefault()?.Id ?? 0;
+        await LoadPaymentsAsync();
+    }
+
+    private async Task LoadPaymentsAsync()
+    {
+        int? money = _moneyId == 0 ? null : _moneyId;
+        _payments = await S.Run(s => s.Payments.ListAsync(S.CompanyId, _from, _to, money));
+        _selected = _payments.FirstOrDefault(p => p.Id == _selected?.Id);
+    }
+
+    private void Open(int id, PaymentDirection direction) => _open = (id, direction);
+
+    private async Task SavedAsync(string notice)
+    {
+        _open = null;
+        Notice = notice;
+        await LoadPaymentsAsync();
+    }
+
+    private async Task PostAsync()
+    {
+        var id = _selected!.Id;
+        if (await TryAsync(async () => { S.RequireEdit(); await S.Run(s => s.Payments.PostAsync(id)); }, "Плащането е осчетоводено."))
+            await LoadPaymentsAsync();
+    }
+
+    private async Task CancelAsync()
+    {
+        var id = _selected!.Id;
+        if (!await ConfirmAsync("Анулиране на плащането? Статията ще бъде сторнирана.")) return;
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(s => s.Payments.CancelAsync(id, DateOnly.FromDateTime(DateTime.Today), "Анулирано от потребител"));
+            }, "Плащането е анулирано."))
+            await LoadPaymentsAsync();
+    }
+
+    private async Task ImportAsync(InputFileChangeEventArgs e)
+    {
+        var bank = _money.FirstOrDefault(a => a.Id == _moneyId);
+        if (bank == null || !bank.Code.StartsWith("503") && !bank.Code.StartsWith("504"))
+        {
+            ErrorList.Clear();
+            ErrorList.Add("Изберете банкова сметка (503 или 504) в полето „Сметка“.");
+            return;
+        }
+        await TryAsync(async () =>
+        {
+            S.RequireEdit();
+            using var ms = new MemoryStream();
+            await e.File.OpenReadStream(maxAllowedSize: 10 * 1024 * 1024).CopyToAsync(ms);
+            ms.Position = 0;
+            BankStatement statement;
+            try { statement = Camt053Parser.Parse(ms); }
+            catch (Exception ex) { throw new ValidationFailedException([$"Файлът не може да се прочете: {ex.Message}"]); }
+            var lines = await S.Run(s => s.Payments.ImportStatementAsync(S.CompanyId, bank.Id, statement));
+            _imported = lines.Select(l => new ImportRow(l)).ToList();
+            _postedMatched = false;
+        });
+    }
+
+    private async Task PostMatchedAsync()
+    {
+        _postedMatched = true;
+        foreach (var row in _imported!.Where(r => r.Line.FullyMatched && r.Line.Payment != null))
+        {
+            var id = row.Line.Payment!.Id;
+            row.State = await TryAsync(() => S.Run(s => s.Payments.PostAsync(id))) ? "осчетоводено" : "грешка: " + string.Join(" ", ErrorList);
+        }
+        ErrorList.Clear();
+    }
+
+    private async Task CloseImportAsync()
+    {
+        _imported = null;
+        await LoadPaymentsAsync();
+    }
+}

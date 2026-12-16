@@ -1,0 +1,159 @@
+@inherits AppPage
+@using AccAI.Core.Banking
+@using AccAI.Core.Ledger
+
+<Modal Title="@(Direction == PaymentDirection.Receipt ? "Приход (постъпление)" : "Разход (плащане)")" Wide="true" OnClose="OnClose">
+    <ChildContent>
+        <Errors List="ErrorList" />
+        @if (_payment != null)
+        {
+            <fieldset disabled="@(!_editable)" style="border:0;padding:0;margin:0">
+                <div class="form-grid">
+                    <label>Дата<input type="date" @bind="_payment.Date" /></label>
+                    <label>Контрагент
+                        <select @bind="_payment.ContactId" @bind:after="LoadOpenItemsAsync">
+                            <option value="">—</option>
+                            @foreach (var c in _contacts) { <option value="@c.Id">@c.Name</option> }
+                        </select>
+                    </label>
+                    <label>Каса / банкова сметка
+                        <select @bind="_payment.MoneyAccountId">@foreach (var a in _money) { <option value="@a.Id">@a</option> }</select>
+                    </label>
+                    <label>Сума<input type="number" step="0.01" @bind="_payment.Amount" /></label>
+                    <label>Кореспондираща сметка
+                        <select @bind="_payment.CounterAccountId">@foreach (var a in _counter) { <option value="@a.Id">@a</option> }</select>
+                    </label>
+                    <label>Основание<input @bind="_payment.Description" /></label>
+                </div>
+                <div class="toolbar" style="margin-top:10px; justify-content: space-between">
+                    <b>Неплатени документи на контрагента</b>
+                    <button @onclick="AutoAllocate">Разпредели автоматично</button>
+                </div>
+                <table class="grid">
+                    <thead><tr><th>Номер</th><th>Дата</th><th class="num">Общо</th><th class="num">Остатък</th><th class="num" style="width:160px">Плаща се</th></tr></thead>
+                    <tbody>
+                        @foreach (var r in _open)
+                        {
+                            <tr><td>@r.Item.Number</td><td>@Date(r.Item.IssueDate)</td><td class="num">@Money(r.Item.Total)</td><td class="num">@Money(r.Open)</td>
+                                <td><input type="number" step="0.01" class="right" @bind="r.Allocate" /></td></tr>
+                        }
+                        @if (_open.Count == 0) { <tr><td colspan="5" class="muted">Няма неплатени документи.</td></tr> }
+                    </tbody>
+                </table>
+            </fieldset>
+            var allocated = _open.Sum(r => r.Allocate);
+            <p>Разпределени <b>@Money(allocated)</b> от <b>@Money(_payment.Amount)</b>@if (_payment.Amount > allocated) { <span> · Аванс / неразпределени @Money(_payment.Amount - allocated)</span> }</p>
+        }
+    </ChildContent>
+    <Footer>
+        @if (_editable)
+        {
+            <button disabled="@Busy" @onclick="() => SaveAsync(false)">Запиши чернова</button>
+            <button class="primary" disabled="@Busy" @onclick="() => SaveAsync(true)">Запиши и осчетоводи</button>
+        }
+        <button @onclick="OnClose">Затвори</button>
+    </Footer>
+</Modal>
+
+@code {
+    [Parameter] public PaymentDirection Direction { get; set; }
+    [Parameter] public int PaymentId { get; set; }
+    [Parameter] public int? DefaultMoneyAccountId { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<string> OnSaved { get; set; }
+
+    private sealed class OpenRow(OpenItem item)
+    {
+        public OpenItem Item { get; } = item;
+        public decimal Open { get; init; } = item.Open;
+        public decimal Allocate { get; set; }
+    }
+
+    private Payment? _payment;
+    private List<Account> _money = [], _counter = [];
+    private List<Contact> _contacts = [];
+    private List<OpenRow> _open = [];
+    private bool _editable;
+    private int _id;
+
+    protected override Task OnInitializedAsync()
+    {
+        _id = PaymentId;
+        return base.OnInitializedAsync();
+    }
+
+    protected override async Task LoadAsync()
+    {
+        var companyId = S.CompanyId;
+        var accounts = (await S.Run(s => s.Accounts.ListAsync(companyId))).Where(a => a.AllowPosting && a.IsActive).ToList();
+        _money = accounts.Where(a => a.Section == 5).ToList();
+        _counter = accounts.Where(a => a.Section != 5).ToList();
+        _contacts = await S.Run(s => s.Contacts.SearchAsync(companyId));
+        if (_id != 0)
+        {
+            var id = _id;
+            _payment = await S.Run(s => s.Db.Payments.AsNoTracking().Include(p => p.Allocations).SingleAsync(p => p.Id == id && p.CompanyId == companyId));
+        }
+        else
+        {
+            _payment = new Payment
+            {
+                CompanyId = companyId,
+                Direction = Direction,
+                Date = DateOnly.FromDateTime(DateTime.Today),
+                MoneyAccountId = DefaultMoneyAccountId ?? accounts.First(a => a.Code == ChartOfAccountsTemplate.Codes.Bank).Id,
+                CounterAccountId = accounts.First(a => a.Code == (Direction == PaymentDirection.Receipt
+                    ? ChartOfAccountsTemplate.Codes.Customers : ChartOfAccountsTemplate.Codes.Suppliers)).Id,
+            };
+        }
+        _editable = _payment.Status == PaymentStatus.Draft && S.CanEdit;
+        await LoadOpenItemsAsync();
+    }
+
+    private async Task LoadOpenItemsAsync()
+    {
+        if (_payment?.ContactId is not int contactId) { _open = []; return; }
+        var items = await S.Run(s => s.Payments.OpenItemsAsync(S.CompanyId, Direction, contactId));
+        // For an existing draft, show its own allocations as part of what is still open.
+        _open = items.Select(i => new OpenRow(i) { Allocate = _payment.Allocations.Where(a => a.DocumentId == i.DocumentId).Sum(a => a.Amount) }).ToList();
+    }
+
+    /// <summary>Settles the oldest invoices first until the amount runs out.</summary>
+    private void AutoAllocate()
+    {
+        var left = _payment!.Amount;
+        if (left == 0) left = _payment.Amount = _open.Sum(r => r.Open);
+        foreach (var row in _open)
+        {
+            row.Allocate = Math.Min(left, row.Open);
+            left -= row.Allocate;
+        }
+    }
+
+    private async Task SaveAsync(bool post)
+    {
+        var p = _payment!;
+        p.Description = p.Description.Trim();
+        var allocations = _open.Where(r => r.Allocate > 0)
+            .Select(r => new PaymentAllocation { DocumentId = r.Item.DocumentId, Amount = r.Allocate }).ToList();
+        var ok = await TryAsync(async () =>
+        {
+            S.RequireEdit();
+            await S.Run(async s =>
+            {
+                if (p.Id != 0)
+                {
+                    s.Db.PaymentAllocations.RemoveRange(await s.Db.PaymentAllocations.Where(a => a.PaymentId == p.Id).ToListAsync());
+                    p.Allocations = [];
+                    p.Contact = null;
+                    s.Db.Payments.Update(p);
+                }
+                p.Allocations = allocations;
+                await s.Payments.SaveDraftAsync(p);
+                if (post) await s.Payments.PostAsync(p.Id);
+            });
+        });
+        if (p.Id != 0) _id = p.Id;
+        if (ok) await OnSaved.InvokeAsync(post ? "Плащането е осчетоводено." : "Черновата е записана.");
+    }
+}

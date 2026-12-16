@@ -1,0 +1,23 @@
+@page "/account/login"
+<PageTitle>Вход · AccAI</PageTitle>
+
+<h1>Вход</h1>
+@if (Error != null)
+{
+    <div class="alert error">Грешен имейл или парола.</div>
+}
+<form method="post" action="/account/login">
+    <AntiforgeryToken />
+    <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+    <label>Имейл<input name="email" type="email" value="@Email" required autofocus autocomplete="username" /></label>
+    <label>Парола<input name="password" type="password" required autocomplete="current-password" /></label>
+    <button type="submit" class="primary wide">Вход</button>
+</form>
+<p class="muted">Нямате регистрация? <a href="/account/signup">Регистрирайте счетоводния си офис</a> безплатно.</p>
+<p class="muted small">Забравена парола: помолете администратора на офиса си да ви даде временна парола.</p>
+
+@code {
+    [SupplyParameterFromQuery] public string? Error { get; set; }
+    [SupplyParameterFromQuery] public string? Email { get; set; }
+    [SupplyParameterFromQuery] public string? ReturnUrl { get; set; }
+}

@@ -1,0 +1,15 @@
+@if (List is { Count: > 0 })
+{
+    <div class="alert error" role="alert">
+        @if (List.Count == 1) { @List[0] }
+        else { <ul>@foreach (var e in List) { <li>@e</li> }</ul> }
+    </div>
+}
+@if (!string.IsNullOrEmpty(Notice))
+{
+    <div class="alert ok" role="status">@Notice</div>
+}
+@code {
+    [Parameter] public List<string>? List { get; set; }
+    [Parameter] public string? Notice { get; set; }
+}

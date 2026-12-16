@@ -1,0 +1,88 @@
+@inherits AppPage
+
+<Modal Title="@(DialogMode == Mode.New ? "Нова фирма" : "Данни за фирмата")" OnClose="OnClose">
+    <ChildContent>
+        <Errors List="ErrorList" />
+        <div class="form-grid">
+            <label class="span2">Наименование<input @bind="_c.Name" /></label>
+            <label>ЕИК<input @bind="_c.Eik" readonly="@(DialogMode == Mode.Edit)" /></label>
+            @if (DialogMode == Mode.New)
+            {
+                <label>Първа финансова година<input type="number" @bind="_year" /></label>
+            }
+            else { <span></span> }
+            <label class="check"><input type="checkbox" @bind="_c.IsVatRegistered" /> Регистрирана по ЗДДС</label>
+            <label>ДДС номер<input @bind="_c.VatNumber" disabled="@(!_c.IsVatRegistered)" /></label>
+            <label>Град<input @bind="_c.City" /></label>
+            <label>Пощенски код<input @bind="_c.PostCode" maxlength="4" /></label>
+            <label class="span2">Адрес<input @bind="_c.Address" /></label>
+            <label>IBAN на фирмата<input @bind="_c.Iban" /></label>
+            <label>МОЛ<input @bind="_c.Manager" /></label>
+            <label>Лице, подаващо справките по ЗДДС: ЕГН<input @bind="_c.VatSubmitterEgn" /></label>
+            <label>Лице, подаващо справките по ЗДДС: име<input @bind="_c.VatSubmitterName" /></label>
+            <label class="check span2"><input type="checkbox" @bind="_c.VatSubmitterIsManager" /> Подава се от управителя (иначе от пълномощник)</label>
+            <label>Код на икономическа дейност (КИД)<input @bind="_c.ActivityCode" /></label>
+            <label>Пореден номер на основната дейност (2 цифри, обр. 1)<input @bind="_c.MainActivityNumber" maxlength="2" /></label>
+            <label>Вноска за ТЗПБ, %<input type="number" step="0.1" @bind="_c.AccidentRate" /></label>
+        </div>
+    </ChildContent>
+    <Footer>
+        <button class="primary" disabled="@Busy" @onclick="SaveAsync">@(DialogMode == Mode.New ? "Създай" : "Запиши")</button>
+        <button @onclick="OnClose">Отказ</button>
+    </Footer>
+</Modal>
+
+@code {
+    public enum Mode { New, Edit }
+
+    [Parameter] public Mode DialogMode { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private Company _c = new();
+    private int _year = DateTime.Today.Year;
+
+    protected override bool NeedsCompany => false;
+
+    protected override Task LoadAsync()
+    {
+        if (DialogMode == Mode.Edit && S.Company is { } c)
+        {
+            // A copy, so cancelling leaves the open company untouched.
+            _c = new Company
+            {
+                Id = c.Id, Name = c.Name, Eik = c.Eik, IsVatRegistered = c.IsVatRegistered, VatNumber = c.VatNumber, City = c.City,
+                PostCode = c.PostCode, Address = c.Address, Iban = c.Iban, Manager = c.Manager, VatSubmitterEgn = c.VatSubmitterEgn,
+                VatSubmitterName = c.VatSubmitterName, VatSubmitterIsManager = c.VatSubmitterIsManager, ActivityCode = c.ActivityCode,
+                MainActivityNumber = c.MainActivityNumber, AccidentRate = c.AccidentRate,
+            };
+        }
+        return Task.CompletedTask;
+    }
+
+    private async Task SaveAsync()
+    {
+        _c.Name = _c.Name.Trim();
+        _c.Eik = _c.Eik.Trim();
+        _c.VatNumber = _c.VatNumber?.Trim().ToUpperInvariant();
+        _c.Iban = string.IsNullOrWhiteSpace(_c.Iban) ? null : _c.Iban.Replace(" ", "").ToUpperInvariant();
+        _c.City = _c.City.Trim();
+        _c.PostCode = _c.PostCode.Trim();
+        _c.Address = _c.Address.Trim();
+        _c.Manager = _c.Manager.Trim();
+        var ok = await TryAsync(async () =>
+        {
+            S.RequireEdit();
+            if (DialogMode == Mode.New)
+            {
+                var created = await S.Run(s => s.Companies.CreateAsync(_c, _year));
+                await S.ReloadCompaniesAsync(created.Id);
+            }
+            else
+            {
+                await S.Run(s => s.Companies.UpdateAsync(_c));
+                await S.ReloadCompaniesAsync(_c.Id);
+            }
+        });
+        if (ok) await OnClose.InvokeAsync();
+    }
+}

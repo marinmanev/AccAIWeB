@@ -177,6 +177,12 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
                 case AuditEntry:
                     continue;
             }
+            if (e.State != EntityState.Deleted) CheckReferences(e);
+            // A changed or deleted row must itself be one the office can see, even when it was attached rather than loaded.
+            if (e.State != EntityState.Added && e.Metadata.GetQueryFilter() != null && e.Metadata.FindPrimaryKey() is { Properties.Count: 1 } pk &&
+                e.Property(pk.Properties[0].Name).OriginalValue is int rowId &&
+                !(bool)VisibleMethod.MakeGenericMethod(e.Metadata.ClrType).Invoke(this, [pk.Properties[0].Name, rowId])!)
+                throw Denied();
             var prop = e.Metadata.FindProperty("CompanyId");
             if (prop == null || prop.ClrType != typeof(int)) continue;
             own ??= Companies.Select(c => c.Id).ToHashSet();
@@ -187,6 +193,32 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
             if (!(own.Contains(current) || addedCompany) || (e.State != EntityState.Added && !own.Contains(original))) throw Denied();
         }
     }
+
+    /// <summary>
+    /// Every row this one points to (account, contact, document, employee...) must be visible to the office.
+    /// Stops ids picked from another office's data, e.g. a forged value in a drop-down.
+    /// </summary>
+    private void CheckReferences(EntityEntry e)
+    {
+        foreach (var fk in e.Metadata.GetForeignKeys())
+        {
+            if (fk.Properties.Count != 1) continue;
+            var principal = fk.PrincipalEntityType;
+            if (principal.GetQueryFilter() == null) continue;
+            if (e.Property(fk.Properties[0].Name).CurrentValue is not int id) continue;
+            if (fk.Properties[0].Name == "CompanyId") continue; // checked against the office's companies below
+            var key = principal.FindPrimaryKey()!.Properties[0].Name;
+            // Rows tracked by this context were loaded through the filters or are being added now.
+            var tracked = ChangeTracker.Entries().Any(t => t.Metadata == principal && Equals(t.Property(key).CurrentValue, id));
+            if (tracked) continue;
+            if (!(bool)VisibleMethod.MakeGenericMethod(principal.ClrType).Invoke(this, [key, id])!) throw Denied();
+        }
+    }
+
+    private static readonly System.Reflection.MethodInfo VisibleMethod =
+        typeof(AccAIDbContext).GetMethod(nameof(IsVisible), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+    private bool IsVisible<T>(string key, int id) where T : class => Set<T>().Any(x => EF.Property<int>(x, key) == id);
 
     private static int? OriginalOffice(EntityEntry e) => (int?)e.Property("OfficeId").OriginalValue;
 
