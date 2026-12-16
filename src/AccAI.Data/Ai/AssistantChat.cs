@@ -128,10 +128,16 @@ public sealed class AssistantChat
             var stop = response.StopReason?.Raw();
 
             if (stop == "refusal")
+            {
+                AnswerUnrunTools(toolUses);
                 return new AssistantReply(text.Length > 0 ? text : "Асистентът отказа да отговори на това запитване.", Refused: true);
+            }
             if (stop == "max_tokens")
+            {
                 // A tool input cut off at the limit may still parse, so it is never run.
+                AnswerUnrunTools(toolUses);
                 return new AssistantReply(text + "\n\n(Отговорът беше прекъснат, защото е твърде дълъг.)", Truncated: true);
+            }
             if (stop != "tool_use" || toolUses.Count == 0)
                 return new AssistantReply(text);
 
@@ -161,19 +167,56 @@ public sealed class AssistantChat
         return new AssistantReply("Асистентът направи твърде много справки, без да стигне до отговор. Опитайте с по-конкретен въпрос.", Truncated: true);
     }
 
+    /// <summary>
+    /// Every tool_use in the history needs a tool_result in the next message, or the API rejects the
+    /// next request with a 400. Tool calls that are not run get an error result instead.
+    /// </summary>
+    private void AnswerUnrunTools(List<BetaToolUseBlock> toolUses)
+    {
+        if (toolUses.Count == 0) return;
+        _messages.Add(new BetaUserMessageParam
+        {
+            Content = toolUses.Select(u => (BetaContentBlockParam)new BetaToolResultBlockParam
+            {
+                ToolUseID = u.ID,
+                Content = "Not run: the response stopped before the tool call was complete.",
+                IsError = true,
+            }).ToList(),
+        });
+    }
+
     /// <summary>A message for the user about a failed request, most specific cause first.</summary>
     public static string Describe(Exception e) => e switch
     {
+        AnthropicBadRequestException bad when Reason(bad).Contains("credit balance", StringComparison.OrdinalIgnoreCase) =>
+            "Акаунтът в Anthropic няма достатъчно кредит. Добавете кредит в конзолата на Anthropic (Settings → Billing) и опитайте пак." + Details(bad),
+        AnthropicBadRequestException bad => $"Anthropic отхвърли заявката (грешка 400): {Reason(bad)}" + Details(bad),
         AnthropicUnauthorizedException => "API ключът не е валиден. Проверете го или създайте нов в конзолата на Anthropic.",
         AnthropicPaymentRequiredException => "Акаунтът в Anthropic няма достатъчно кредит. Добавете кредит в конзолата на Anthropic.",
         AnthropicForbiddenException => "Ключът няма достъп до този модел или функция.",
+        AnthropicNotFoundException nf => $"Моделът {Model} не е достъпен с този ключ: {Reason(nf)}" + Details(nf),
         AnthropicRateLimitException => "Изпратени са твърде много заявки. Изчакайте минута и опитайте пак.",
         AnthropicOverloadedException or Anthropic5xxException => "Услугата на Anthropic е претоварена или временно недостъпна. Опитайте след малко.",
-        AnthropicApiException api => $"Грешка от Anthropic: {api.Message}",
+        AnthropicApiException api => $"Грешка от Anthropic ({(int)api.StatusCode}): {Reason(api)}" + Details(api),
         AnthropicIOException or HttpRequestException => "Няма връзка с Anthropic. Проверете интернет връзката.",
         TaskCanceledException or OperationCanceledException => "Заявката е спряна.",
         _ => $"Неочаквана грешка: {e.Message}",
     };
+
+    /// <summary>Anthropic's own explanation (error.message), or the raw body when it sent no JSON.</summary>
+    private static string Reason(AnthropicApiException e) =>
+        !string.IsNullOrWhiteSpace(e.ApiMessage) ? e.ApiMessage!
+        : !string.IsNullOrWhiteSpace(e.ResponseBody) ? e.ResponseBody.Trim()
+        : "няма описание";
+
+    /// <summary>The error type and request id, so the cause can be looked up in the Anthropic Console.</summary>
+    private static string Details(AnthropicApiException e)
+    {
+        var parts = new List<string>();
+        if (e.Type?.Raw() is { Length: > 0 } type) parts.Add(type);
+        if (!string.IsNullOrWhiteSpace(e.RequestID)) parts.Add("request_id: " + e.RequestID);
+        return parts.Count == 0 ? "" : $" ({string.Join(", ", parts)})";
+    }
 
     public static string Label(string tool) => tool switch
     {
