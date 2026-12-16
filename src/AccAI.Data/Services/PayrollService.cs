@@ -1,0 +1,321 @@
+using AccAI.Core.Entities;
+using AccAI.Core.Ledger;
+using AccAI.Core.Payroll;
+using AccAI.Core.Validation;
+using C = AccAI.Core.Ledger.ChartOfAccountsTemplate.Codes;
+using Microsoft.EntityFrameworkCore;
+
+namespace AccAI.Data.Services;
+
+/// <summary>Per-employee row with the data of Декларация образец 1.</summary>
+public sealed record D1Row(string Egn, string Name, int InsuredType, string Nkpd, int DaysInsured, int DaysSick, int DaysUnpaid,
+    int DaysMaternity, int HoursWorked, decimal InsurableIncome, decimal SocialSecurity, decimal Health, decimal Upf,
+    decimal Accident, decimal Guarantee, decimal Gross, decimal TaxableIncome, decimal IncomeTax, decimal Net);
+
+/// <summary>Amounts to pay to НАП for the month (Декларация образец 6).</summary>
+public sealed record D6Row(string Payment, decimal Amount);
+
+public sealed record LeaveBalanceRow(string Employee, int Entitlement, int Used, int Remaining);
+
+public class PayrollService(AccAIDbContext db, LedgerService ledger)
+{
+    // Employees
+
+    public Task<List<Employee>> EmployeesAsync(int companyId) =>
+        db.Set<Employee>().Where(e => e.CompanyId == companyId).OrderBy(e => e.LastName).ThenBy(e => e.FirstName).ToListAsync();
+
+    public async Task<Employee> SaveEmployeeAsync(Employee e)
+    {
+        var errors = new List<string>();
+        if (string.IsNullOrWhiteSpace(e.FirstName) || string.IsNullOrWhiteSpace(e.LastName)) errors.Add("Въведете име и фамилия.");
+        if (!BulgarianIds.IsValidEgn(e.Egn)) errors.Add("Невалидно ЕГН.");
+        if (e.BaseSalary <= 0) errors.Add("Въведете основна заплата.");
+        if (e.HoursPerDay is < 1 or > 8) errors.Add("Работното време е от 1 до 8 часа на ден.");
+        var rates = PayrollRates.For(e.StartDate);
+        if (e.HoursPerDay == 8 && e.BaseSalary < rates.MinimumWage)
+            errors.Add($"Заплатата за пълно работно време не може да е под минималната ({rates.MinimumWage:N2}).");
+        if (e.ExperiencePercentPerYear < 0.6m) errors.Add("Процентът за трудов стаж е поне 0,6% на година.");
+        if (e.AnnualLeaveDays < 20) errors.Add("Платеният годишен отпуск е поне 20 дни.");
+        if (e.EndDate is { } end && end < e.StartDate) errors.Add("Датата на прекратяване е преди датата на постъпване.");
+        if (e.NkpdCode.Length > 0 && !(e.NkpdCode.Length == 8 && e.NkpdCode.All(char.IsDigit))) errors.Add("Кодът по НКПД е 8 цифри.");
+        if (await db.Set<Employee>().AnyAsync(x => x.Id != e.Id && x.CompanyId == e.CompanyId && x.Egn == e.Egn && x.EndDate == null && e.EndDate == null))
+            errors.Add("Служител с това ЕГН вече има действащ договор.");
+        if (errors.Count > 0) throw new ValidationFailedException(errors);
+
+        if (e.Id == 0) db.Add(e); else db.Update(e);
+        await db.SaveChangesAsync();
+        return e;
+    }
+
+    // Absences
+
+    public Task<List<Absence>> AbsencesAsync(int companyId, int year) =>
+        db.Set<Absence>().Include(a => a.Employee)
+            .Where(a => a.Employee!.CompanyId == companyId && a.From.Year <= year && a.To.Year >= year)
+            .OrderByDescending(a => a.From).ToListAsync();
+
+    public async Task<Absence> SaveAbsenceAsync(Absence a)
+    {
+        var errors = new List<string>();
+        if (a.EmployeeId == 0) errors.Add("Изберете служител.");
+        if (a.To < a.From) errors.Add("Крайната дата е преди началната.");
+        if (await db.Set<Absence>().AnyAsync(x => x.Id != a.Id && x.EmployeeId == a.EmployeeId && x.From <= a.To && x.To >= a.From))
+            errors.Add("Отсъствието се застъпва с друго отсъствие на служителя.");
+        if (await IsMonthPostedAsync(a.EmployeeId, a.From, a.To))
+            errors.Add("Заплатите за този период вече са осчетоводени.");
+        if (a.Type == AbsenceType.PaidLeave && a.EmployeeId != 0)
+        {
+            var emp = await db.Set<Employee>().SingleAsync(e => e.Id == a.EmployeeId);
+            var used = await UsedLeaveDaysAsync(a.EmployeeId, a.From.Year, a.Id);
+            var wanted = WorkingDaysCount(a.From, a.To);
+            if (used + wanted > emp.AnnualLeaveDays * 2)
+                errors.Add("Отпускът надвишава полагаемия за годината и неизползвания от предходната.");
+        }
+        if (errors.Count > 0) throw new ValidationFailedException(errors);
+        if (a.Id == 0) db.Add(a); else db.Update(a);
+        await db.SaveChangesAsync();
+        return a;
+    }
+
+    public async Task DeleteAbsenceAsync(int id)
+    {
+        var a = await db.Set<Absence>().SingleAsync(x => x.Id == id);
+        if (await IsMonthPostedAsync(a.EmployeeId, a.From, a.To))
+            throw new ValidationFailedException(new[] { "Заплатите за този период вече са осчетоводени." });
+        db.Remove(a);
+        await db.SaveChangesAsync();
+    }
+
+    public async Task<List<LeaveBalanceRow>> LeaveBalancesAsync(int companyId, int year)
+    {
+        var result = new List<LeaveBalanceRow>();
+        foreach (var e in await EmployeesAsync(companyId))
+        {
+            if (!(e.StartDate.Year <= year && (e.EndDate is null || e.EndDate.Value.Year >= year))) continue;
+            var used = await UsedLeaveDaysAsync(e.Id, year);
+            result.Add(new LeaveBalanceRow(e.FullName, e.AnnualLeaveDays, used, e.AnnualLeaveDays - used));
+        }
+        return result;
+    }
+
+    private async Task<int> UsedLeaveDaysAsync(int employeeId, int year, int exceptId = 0)
+    {
+        var leaves = await db.Set<Absence>().Where(a => a.EmployeeId == employeeId && a.Id != exceptId && a.Type == AbsenceType.PaidLeave &&
+                                                       a.From.Year <= year && a.To.Year >= year).ToListAsync();
+        var start = new DateOnly(year, 1, 1);
+        var end = new DateOnly(year, 12, 31);
+        return leaves.Sum(a => WorkingDaysCount(a.From < start ? start : a.From, a.To > end ? end : a.To));
+    }
+
+    private static int WorkingDaysCount(DateOnly from, DateOnly to)
+    {
+        int n = 0;
+        for (var d = from; d <= to; d = d.AddDays(1)) if (WorkCalendar.IsWorkingDay(d)) n++;
+        return n;
+    }
+
+    private async Task<bool> IsMonthPostedAsync(int employeeId, DateOnly from, DateOnly to)
+    {
+        var companyId = await db.Set<Employee>().Where(e => e.Id == employeeId).Select(e => e.CompanyId).SingleOrDefaultAsync();
+        var runs = await db.Set<PayrollRun>().Where(r => r.CompanyId == companyId && r.Status == PayrollStatus.Posted).ToListAsync();
+        return runs.Any(r => new DateOnly(r.Year, r.Month, 1) <= to && new DateOnly(r.Year, r.Month, 1).AddMonths(1) > from);
+    }
+
+    // Payroll
+
+    public Task<PayrollRun?> RunAsync(int companyId, int year, int month) =>
+        db.Set<PayrollRun>().Include(r => r.Payslips).ThenInclude(p => p.Employee)
+            .SingleOrDefaultAsync(r => r.CompanyId == companyId && r.Year == year && r.Month == month);
+
+    /// <summary>Calculates (or recalculates) the month's payroll as a draft. Bonuses are by employee id.</summary>
+    public async Task<PayrollRun> CalculateAsync(int companyId, int year, int month, IReadOnlyDictionary<int, decimal>? bonuses = null)
+    {
+        var company = await db.Companies.SingleAsync(c => c.Id == companyId);
+        var run = await RunAsync(companyId, year, month);
+        if (run is { Status: PayrollStatus.Posted })
+            throw new ValidationFailedException(new[] { "Заплатите за месеца са осчетоводени. Сторнирайте ги, за да ги преизчислите." });
+        if (run is null)
+        {
+            run = new PayrollRun { CompanyId = companyId, Year = year, Month = month };
+            db.Add(run);
+        }
+        // Keep bonuses typed on the previous draft unless new ones are given.
+        var keep = run.Payslips.ToDictionary(p => p.EmployeeId, p => p.Bonus);
+        db.RemoveRange(run.Payslips);
+        run.Payslips.Clear();
+
+        var start = new DateOnly(year, month, 1);
+        var end = start.AddMonths(1).AddDays(-1);
+        var employees = await db.Set<Employee>()
+            .Where(e => e.CompanyId == companyId && e.StartDate <= end && (e.EndDate == null || e.EndDate >= start)).ToListAsync();
+        // Sick leaves that started up to a month earlier still decide who pays their first three days.
+        var absences = await db.Set<Absence>()
+            .Where(a => a.Employee!.CompanyId == companyId && a.From <= end && a.To >= start.AddMonths(-1)).ToListAsync();
+
+        foreach (var e in employees.OrderBy(e => e.LastName))
+        {
+            var bonus = bonuses?.GetValueOrDefault(e.Id) ?? keep.GetValueOrDefault(e.Id);
+            var slip = PayrollCalculator.Calculate(e, company, year, month, absences.Where(a => a.EmployeeId == e.Id), bonus);
+            slip.Employee = e;
+            run.Payslips.Add(slip);
+        }
+        await db.SaveChangesAsync();
+        return run;
+    }
+
+    /// <summary>
+    /// Posts the month: Dt 604 / Ct 421 gross; Dt 421 / Ct 4611, 4612, 4613, 454 for the employees' contributions and tax;
+    /// Dt 605 / Ct 4611, 4612, 4613 for the employer's contributions.
+    /// </summary>
+    public async Task<PayrollRun> PostAsync(int runId)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var run = await db.Set<PayrollRun>().Include(r => r.Payslips).SingleAsync(r => r.Id == runId);
+        if (run.Status == PayrollStatus.Posted) throw new ValidationFailedException(new[] { "Заплатите вече са осчетоводени." });
+        if (run.Payslips.Count == 0) throw new ValidationFailedException(new[] { "Няма служители за месеца." });
+        var acc = await EnsureAccountsAsync(run.CompanyId);
+        var s = run.Payslips;
+
+        decimal gross = s.Sum(p => p.Gross);
+        decimal eeSocial = s.Sum(p => p.EePension + p.EeSickness + p.EeUnemployment);
+        decimal eeHealth = s.Sum(p => p.EeHealth), eeUpf = s.Sum(p => p.EeUpf), tax = s.Sum(p => p.IncomeTax);
+        decimal erSocial = s.Sum(p => p.ErPension + p.ErSickness + p.ErUnemployment + p.ErAccident + p.ErGuarantee);
+        decimal erHealth = s.Sum(p => p.ErHealth), erUpf = s.Sum(p => p.ErUpf);
+
+        var lines = new List<JournalLine>();
+        void Add(string dr, string cr, decimal amount)
+        {
+            if (amount == 0) return;
+            lines.Add(new JournalLine { AccountId = acc[dr], Debit = amount });
+            lines.Add(new JournalLine { AccountId = acc[cr], Credit = amount });
+        }
+
+        Add(C.Salaries, C.Staff, gross);
+        Add(C.Staff, C.SocialSecurity, eeSocial);
+        Add(C.Staff, C.HealthInsurance, eeHealth);
+        Add(C.Staff, C.SupplementaryPension, eeUpf);
+        Add(C.Staff, C.PersonalIncomeTax, tax);
+        Add(C.SocialCosts, C.SocialSecurity, erSocial);
+        Add(C.SocialCosts, C.HealthInsurance, erHealth);
+        Add(C.SocialCosts, C.SupplementaryPension, erUpf);
+
+        var date = new DateOnly(run.Year, run.Month, 1).AddMonths(1).AddDays(-1);
+        var entry = await ledger.PostAsync(new JournalEntry
+        {
+            CompanyId = run.CompanyId, Date = date, Description = $"Начисляване на заплати {run.Month:D2}.{run.Year}", Lines = lines,
+        });
+        run.JournalEntryId = entry.Id;
+        run.Status = PayrollStatus.Posted;
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return run;
+    }
+
+    /// <summary>Reverses a posted payroll so it can be recalculated.</summary>
+    public async Task UnpostAsync(int runId)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var run = await db.Set<PayrollRun>().SingleAsync(r => r.Id == runId);
+        if (run.Status != PayrollStatus.Posted || run.JournalEntryId is null) return;
+        var date = new DateOnly(run.Year, run.Month, 1).AddMonths(1).AddDays(-1);
+        await ledger.ReverseAsync(run.JournalEntryId.Value, date, "Преизчисляване на заплати");
+        run.JournalEntryId = null;
+        run.Status = PayrollStatus.Draft;
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+    }
+
+    // Declarations
+
+    public async Task<List<D1Row>> D1Async(int companyId, int year, int month)
+    {
+        var run = await RunAsync(companyId, year, month) ?? throw new ValidationFailedException(new[] { "Няма изчислени заплати за месеца." });
+        return run.Payslips.OrderBy(p => p.Employee!.LastName).Select(p =>
+        {
+            var e = p.Employee!;
+            var insuredDays = p.DaysWorked + p.PaidLeaveDays;
+            return new D1Row(e.Egn, e.FullName, InsuredType: 1, e.NkpdCode, insuredDays, p.SickDaysEmployer + p.SickDaysNoi, p.UnpaidDays,
+                p.MaternityDays, HoursWorked: p.DaysWorked * e.HoursPerDay, p.InsurableIncome,
+                p.EePension + p.ErPension + p.EeSickness + p.ErSickness + p.EeUnemployment + p.ErUnemployment,
+                p.EeHealth + p.ErHealth, p.EeUpf + p.ErUpf, p.ErAccident, p.ErGuarantee, p.Gross, p.TaxableIncome, p.IncomeTax, p.Net);
+        }).ToList();
+    }
+
+    public async Task<List<D6Row>> D6Async(int companyId, int year, int month)
+    {
+        var rows = await D1Async(companyId, year, month);
+        return new List<D6Row>
+        {
+            new("ДОО (без ТЗПБ)", rows.Sum(r => r.SocialSecurity)),
+            new("ТЗПБ", rows.Sum(r => r.Accident)),
+            new("ГВРС", rows.Sum(r => r.Guarantee)),
+            new("Здравно осигуряване", rows.Sum(r => r.Health)),
+            new("ДЗПО (УПФ)", rows.Sum(r => r.Upf)),
+            new("Данък по чл. 42 ЗДДФЛ", rows.Sum(r => r.IncomeTax)),
+        };
+    }
+
+    /// <summary>
+    /// The Д1 file (EMPL2021.TXT) for a month. Absence mapping: maternity/child care days go to т. 16.3,
+    /// unpaid leave to т. 16.5 (counted towards service, up to 30 days a year), the employer's first sick days to т. 16.А.
+    /// </summary>
+    public async Task<byte[]> D1FileAsync(int companyId, int year, int month)
+    {
+        var company = await db.Companies.SingleAsync(c => c.Id == companyId);
+        var run = await RunAsync(companyId, year, month) ?? throw new ValidationFailedException(new[] { "Няма изчислени заплати за месеца." });
+
+        var errors = new List<string>();
+        if (company.ActivityCode.Length != 4) errors.Add("Въведете 4-цифрения код по КИД в „Данни за фирмата“.");
+        if (company.MainActivityNumber is not { Length: 1 or 2 } || !company.MainActivityNumber.All(char.IsDigit))
+            errors.Add("Въведете поредния номер на основната икономическа дейност в „Данни за фирмата“.");
+        foreach (var p in run.Payslips.Where(p => p.Employee!.NkpdCode.Length != 8))
+            errors.Add($"{p.Employee!.FullName}: липсва код по НКПД.");
+        if (errors.Count > 0) throw new ValidationFailedException(errors);
+
+        var monthStart = new DateOnly(year, month, 1);
+        var monthEnd = monthStart.AddMonths(1).AddDays(-1);
+        var rates = PayrollRates.For(monthStart);
+        var records = run.Payslips.OrderBy(p => p.Employee!.LastName).Select(p =>
+        {
+            var e = p.Employee!;
+            var old = BulgarianIds.BirthDateFromEgn(e.Egn) is { Year: < 1960 };
+            var first = e.StartDate > monthStart ? e.StartDate.Day : 1;
+            var last = e.EndDate is { } end && end < monthEnd ? end.Day : monthEnd.Day;
+            var initials = string.Concat(new[] { e.FirstName, e.MiddleName }.Where(x => x.Length > 0).Select(x => x[0]));
+            return new D1Record(month, year, company.Eik, e.Egn, e.LastName, initials, InsuredType: 1,
+                first, last,
+                DaysWithContributions: p.DaysWorked + p.PaidLeaveDays, DaysSick: p.SickDaysNoi, DaysChildCare: p.MaternityDays,
+                DaysWithoutContributions: 0, DaysUnpaidLeaveCounted: p.UnpaidDays, DaysSickEmployer: p.SickDaysEmployer,
+                StatutoryHours: 8, DailyHours: e.HoursPerDay,
+                HoursWorked: (p.DaysWorked + p.PaidLeaveDays) * e.HoursPerDay, OvertimeHours: 0,
+                QualificationGroup: e.NkpdCode[0] - '0', company.ActivityCode, company.MainActivityNumber,
+                p.InsurableIncome,
+                ErDooPercent: (old ? rates.ErPensionOld : rates.ErPension) + rates.ErSickness + rates.ErUnemployment,
+                EeDooPercent: (old ? rates.EePensionOld : rates.EePension) + rates.EeSickness + rates.EeUnemployment,
+                rates.ErHealth, rates.EeHealth, company.AccidentRate,
+                ErUpfPercent: old ? 0 : rates.ErUpf, EeUpfPercent: old ? 0 : rates.EeUpf,
+                p.Gross, rates.ErGuarantee, p.TaxableIncome, p.IncomeTax, p.Net);
+        });
+        return NapPayrollFiles.D1(records);
+    }
+
+    /// <summary>The Д6 file (NRA62007.TXT): one block for contributions (вид плащане 5) and one for the tax (8).</summary>
+    public async Task<byte[]> D6FileAsync(int companyId, int year, int month)
+    {
+        var company = await db.Companies.SingleAsync(c => c.Id == companyId);
+        var rows = await D1Async(companyId, year, month);
+        var date = new DateOnly(year, month, 1).AddMonths(1).AddDays(-1);
+        var blocks = new List<D6Block>
+        {
+            new(month, year, date, PaymentType: 5,
+                Doo: rows.Sum(r => r.SocialSecurity + r.Accident), TeachersFund: 0, Upf: rows.Sum(r => r.Upf), Ppf: 0,
+                Health: rows.Sum(r => r.Health), Guarantee: rows.Sum(r => r.Guarantee), Tax: 0, AdvanceTax: 0),
+        };
+        var tax = rows.Sum(r => r.IncomeTax);
+        if (tax > 0) blocks.Add(new D6Block(month, year, date, PaymentType: 8, 0, 0, 0, 0, 0, 0, tax, 0));
+        return NapPayrollFiles.D6(new D6Header(company.Eik, company.Name, null, null), blocks);
+    }
+
+    private async Task<Dictionary<string, int>> EnsureAccountsAsync(int companyId) =>
+        (await new AccountService(db).EnsureTemplateAccountsAsync(companyId)).ToDictionary(kv => kv.Key, kv => kv.Value.Id);
+}

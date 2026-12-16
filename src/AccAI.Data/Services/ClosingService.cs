@@ -1,0 +1,177 @@
+using AccAI.Core.Closing;
+using AccAI.Core.Entities;
+using Microsoft.EntityFrameworkCore;
+using C = AccAI.Core.Ledger.ChartOfAccountsTemplate.Codes;
+
+namespace AccAI.Data.Services;
+
+public sealed record YearEndInputs(decimal OtherIncreases = 0, decimal OtherDecreases = 0, decimal LossesCarriedForward = 0);
+
+/// <summary>Year-end closing (годишно приключване), corporate tax and the annual financial statements.</summary>
+public class ClosingService(AccAIDbContext db, LedgerService ledger)
+{
+    /// <summary>Totals per posting account and contact for entries dated start..to, closing entries left out.</summary>
+    public async Task<List<AccountTotals>> TotalsAsync(int companyId, DateOnly? start, DateOnly to)
+    {
+        var rows = await (from l in db.JournalLines
+                          join e in db.JournalEntries on l.JournalEntryId equals e.Id
+                          join a in db.Accounts on l.AccountId equals a.Id
+                          where e.CompanyId == companyId && !e.IsClosing && e.Date <= to && (start == null || e.Date >= start)
+                          select new { a.Code, l.ContactId, l.Debit, l.Credit }).ToListAsync();
+        return rows.GroupBy(r => (r.Code, r.ContactId))
+            .Select(g => new AccountTotals(g.Key.Code, g.Key.ContactId, g.Sum(r => r.Debit), g.Sum(r => r.Credit)))
+            .ToList();
+    }
+
+    public async Task<(List<StatementLine> Balance, List<StatementLine> Income)> StatementsAsync(int companyId, int year)
+    {
+        var end = new DateOnly(year, 12, 31);
+        var prevEnd = end.AddYears(-1);
+        var balance = FinancialStatements.BalanceSheet(await TotalsAsync(companyId, null, end), await TotalsAsync(companyId, null, prevEnd));
+        var income = FinancialStatements.IncomeStatement(
+            await TotalsAsync(companyId, new DateOnly(year, 1, 1), end),
+            await TotalsAsync(companyId, new DateOnly(year - 1, 1, 1), prevEnd));
+        return (balance, income);
+    }
+
+    /// <summary>The tax computation for the year: accounting result before tax, adjusted for tax depreciation (ЗКПО).</summary>
+    public async Task<TaxComputation> TaxAsync(int companyId, int year, YearEndInputs inputs)
+    {
+        var totals = await TotalsAsync(companyId, new DateOnly(year, 1, 1), new DateOnly(year, 12, 31));
+        var income = FinancialStatements.IncomeStatement(totals, Array.Empty<AccountTotals>());
+        var beforeTax = income.Single(l => l.Key == "PBT").Current;
+
+        var assets = new FixedAssetService(db, ledger);
+        var now = await assets.RegisterAsync(companyId, new DateOnly(year, 12, 31));
+        var before = (await assets.RegisterAsync(companyId, new DateOnly(year - 1, 12, 31))).ToDictionary(r => r.Id);
+        decimal accounting = 0, tax = 0;
+        foreach (var r in now)
+        {
+            var b = before.GetValueOrDefault(r.Id);
+            accounting += r.AccumulatedAccounting - (b?.AccumulatedAccounting ?? 0);
+            tax += r.AccumulatedTax - (b?.AccumulatedTax ?? 0);
+        }
+        return new TaxComputation(beforeTax, accounting, tax, inputs.OtherIncreases, inputs.OtherDecreases, inputs.LossesCarriedForward);
+    }
+
+    /// <summary>
+    /// Closes the year: books the profit tax (Dt 691 / Ct 452), closes revenue and expense accounts to 123,
+    /// locks the year, opens the next one and moves the result to 121 or 122 on 1 January.
+    /// </summary>
+    public async Task<TaxComputation> CloseYearAsync(int companyId, int year, YearEndInputs inputs)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var fy = await db.FiscalYears.SingleOrDefaultAsync(f => f.CompanyId == companyId && f.Year == year)
+                 ?? throw new ValidationFailedException(new[] { $"Няма финансова {year} година." });
+        if (fy.IsClosed) throw new ValidationFailedException(new[] { $"Финансовата {year} година вече е приключена." });
+        if (await db.FiscalYears.AnyAsync(f => f.CompanyId == companyId && f.Year < year && !f.IsClosed))
+            throw new ValidationFailedException(new[] { "Първо приключете предходните години." });
+        if (await db.Documents.AnyAsync(d => d.CompanyId == companyId && d.Status == DocumentStatus.Draft &&
+                                             d.TaxEventDate >= fy.StartDate && d.TaxEventDate <= fy.EndDate))
+            throw new ValidationFailedException(new[] { "В годината има неосчетоводени чернови документи." });
+
+        var accounts = await new AccountService(db).EnsureTemplateAccountsAsync(companyId);
+        var end = fy.EndDate;
+
+        var tax = await TaxAsync(companyId, year, inputs);
+        if (tax.Tax > 0)
+        {
+            await ledger.PostAsync(new JournalEntry
+            {
+                CompanyId = companyId, Date = end, Description = $"Корпоративен данък за {year} г.",
+                Lines =
+                {
+                    new JournalLine { AccountId = accounts[C.ProfitTaxExpense].Id, Debit = tax.Tax },
+                    new JournalLine { AccountId = accounts[C.ProfitTax].Id, Credit = tax.Tax },
+                },
+            }, ignoreLock: true);
+        }
+
+        // Close every revenue and expense account to 123.
+        var totals = await TotalsAsync(companyId, fy.StartDate, end);
+        var byCode = accounts.Values.ToDictionary(a => a.Code);
+        var lines = new List<JournalLine>();
+        foreach (var g in totals.Where(t => t.Code[0] is '6' or '7').GroupBy(t => t.Code))
+        {
+            var bal = g.Sum(t => t.Balance);
+            if (bal == 0) continue;
+            var id = byCode[g.Key].Id;
+            lines.Add(bal > 0 ? new JournalLine { AccountId = id, Credit = bal } : new JournalLine { AccountId = id, Debit = -bal });
+        }
+        var resultAccount = accounts[C.CurrentResult].Id;
+        if (lines.Count > 0)
+        {
+            var d = lines.Sum(l => l.Debit) - lines.Sum(l => l.Credit);
+            if (d != 0)
+                lines.Add(d > 0 ? new JournalLine { AccountId = resultAccount, Credit = d } : new JournalLine { AccountId = resultAccount, Debit = -d });
+            await ledger.PostAsync(new JournalEntry
+            {
+                CompanyId = companyId, Date = end, Description = $"Приключване на приходите и разходите за {year} г.",
+                IsClosing = true, Lines = lines,
+            }, ignoreLock: true);
+        }
+
+        // Profit (credit balance on 123) goes to 121, a loss to 122, on the first day of the next year.
+        var next = await db.FiscalYears.SingleOrDefaultAsync(f => f.CompanyId == companyId && f.Year == year + 1)
+                   ?? await new CompanyService(db).OpenFiscalYearAsync(companyId, year + 1);
+        var r123 = (await TotalsAsync(companyId, null, end)).Where(t => t.Code == C.CurrentResult).Sum(t => t.Balance)
+                   + (await ClosingEntryEffectAsync(companyId, resultAccount, end));
+        if (r123 != 0)
+        {
+            var profit = r123 < 0;
+            await ledger.PostAsync(new JournalEntry
+            {
+                CompanyId = companyId, Date = next.StartDate,
+                Description = profit ? $"Печалба за {year} г. към неразпределена печалба" : $"Загуба за {year} г. към непокрита загуба",
+                Lines = profit
+                    ? new List<JournalLine>
+                    {
+                        new() { AccountId = resultAccount, Debit = -r123 },
+                        new() { AccountId = accounts[C.RetainedEarnings].Id, Credit = -r123 },
+                    }
+                    : new List<JournalLine>
+                    {
+                        new() { AccountId = accounts[C.AccumulatedLoss].Id, Debit = r123 },
+                        new() { AccountId = resultAccount, Credit = r123 },
+                    },
+            }, ignoreLock: true);
+        }
+
+        fy.IsClosed = true;
+        fy.LockedUntil = fy.EndDate;
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return tax;
+    }
+
+    private async Task<decimal> ClosingEntryEffectAsync(int companyId, int accountId, DateOnly to)
+    {
+        var rows = await (from l in db.JournalLines
+                          join e in db.JournalEntries on l.JournalEntryId equals e.Id
+                          where e.CompanyId == companyId && e.IsClosing && l.AccountId == accountId && e.Date <= to
+                          select new { l.Debit, l.Credit }).ToListAsync();
+        return rows.Sum(r => r.Debit - r.Credit);
+    }
+
+    /// <summary>Reopens the last closed year: reverses the closing, tax and result-transfer entries.</summary>
+    public async Task ReopenYearAsync(int companyId, int year)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var fy = await db.FiscalYears.SingleAsync(f => f.CompanyId == companyId && f.Year == year);
+        if (!fy.IsClosed) throw new ValidationFailedException(new[] { $"Финансовата {year} година не е приключена." });
+        if (await db.FiscalYears.AnyAsync(f => f.CompanyId == companyId && f.Year > year && f.IsClosed))
+            throw new ValidationFailedException(new[] { "Може да се отвори само последната приключена година." });
+        fy.IsClosed = false;
+        await db.SaveChangesAsync();
+
+        var next = new DateOnly(year + 1, 1, 1);
+        var entries = await db.JournalEntries
+            .Where(e => e.CompanyId == companyId && !e.IsReversed && e.ReversesEntryId == null &&
+                        ((e.Date == fy.EndDate && (e.IsClosing || e.Description.StartsWith("Корпоративен данък"))) ||
+                         (e.Date == next && (e.Description.StartsWith("Печалба за") || e.Description.StartsWith("Загуба за")))))
+            .OrderByDescending(e => e.Date).ToListAsync();
+        foreach (var e in entries) await ledger.ReverseAsync(e.Id, e.Date, "Отваряне на годината", ignoreLock: true);
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+    }
+}

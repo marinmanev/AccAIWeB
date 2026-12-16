@@ -1,0 +1,26 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Anthropic" Version="13.21.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="8.0.11">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.11" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AccAI.Core\AccAI.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- NAP's SAF-T schema v1.0.3 (SHA-256 a152c5d0…d188f), used to validate exported files. -->
+    <EmbeddedResource Include="Saft\BG_SAFT_Schema_V_1.0.3.xsd" LogicalName="BG_SAFT_Schema.xsd" />
+  </ItemGroup>
+</Project>

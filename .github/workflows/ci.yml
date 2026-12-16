@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: accai
+          POSTGRES_PASSWORD: accai
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U accai" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet restore
+      - run: dotnet build --no-restore -c Release
+      - name: Tests on SQLite
+        run: dotnet test --no-build -c Release
+      - name: Tests on PostgreSQL
+        run: dotnet test --no-build -c Release
+        env:
+          ACCAI_TEST_POSTGRES: Host=localhost;Username=accai;Password=accai
+      - name: PostgreSQL migrations match the model
+        run: |
+          dotnet tool install -g dotnet-ef --version 8.0.11
+          dotnet ef migrations has-pending-model-changes -p src/AccAI.Data.Postgres -s src/AccAI.Data.Postgres
+          dotnet ef migrations has-pending-model-changes -p src/AccAI.Data -s src/AccAI.Data
