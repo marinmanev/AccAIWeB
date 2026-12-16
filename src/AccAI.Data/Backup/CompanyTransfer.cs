@@ -134,7 +134,7 @@ public static class CompanyTransfer
                 else if (await target.Companies.AnyAsync(c => c.Eik == info.Eik))
                     throw new ValidationFailedException([$"Фирма с ЕИК {info.Eik} вече съществува."]);
 
-                var maps = new Dictionary<string, Dictionary<int, object>>();
+                var maps = new Dictionary<string, Dictionary<long, object>>();
                 var done = new HashSet<string>();
                 var later = new List<(IEntityType Type, object Row, string Column, string Target, int Old)>();
                 foreach (var (table, refs) in DataTransfer.Plan)
@@ -142,11 +142,12 @@ public static class CompanyTransfer
                     if (table == "AuditLog") continue;
                     var t = Entity(target, table);
                     var rows = (List<object>)LoadAllMethod.MakeGenericMethod(t.ClrType).Invoke(null, [source])!;
-                    var added = new List<(int Old, object Row)>();
+                    var added = new List<(long Old, object Row)>();
                     foreach (var row in rows)
                     {
-                        var oldId = (int)Get(t, row, "Id")!;
-                        Set(t, row, "Id", 0);
+                        // Stock movements have long ids, every other table int ids.
+                        var oldId = Convert.ToInt64(Get(t, row, "Id"));
+                        Set(t, row, "Id", Convert.ChangeType(0, t.FindProperty("Id")!.ClrType));
                         if (row is Company company) company.OfficeId = target.OfficeId;
                         foreach (var (column, targetTable) in refs)
                         {

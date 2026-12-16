@@ -47,6 +47,16 @@ public class CompanyTransferTests
             Allocations = [new PaymentAllocation { DocumentId = doc.Id, Amount = 120 }],
         });
         await payments.PostAsync(p.Id);
+        // A stock purchase, so the file has stock movements (their ids are long, not int).
+        var item = await new InventoryService(db).SaveItemAsync(new Item { CompanyId = company.Id, Code = "A1", Name = "Тонер", Kind = ItemKind.Goods });
+        var goods = await accounts.GetByCodeAsync(company.Id, "304");
+        var purchase = await docs.SaveDraftAsync(new Document
+        {
+            CompanyId = company.Id, Direction = DocumentDirection.Purchase, Type = DocumentType.Invoice, Number = "0000000001", ContactId = contact.Id,
+            IssueDate = new DateOnly(2026, 3, 5), TaxEventDate = new DateOnly(2026, 3, 5),
+            Lines = [new DocumentLine { ItemId = item.Id, Description = item.Name, Quantity = 4, UnitPrice = 10, VatRate = 20, AccountId = goods.Id }],
+        });
+        await docs.PostAsync(purchase.Id);
         return company;
     }
 
