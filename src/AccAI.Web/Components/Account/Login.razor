@@ -4,7 +4,7 @@
 <h1>Вход</h1>
 @if (Error != null)
 {
-    <div class="alert error">Грешен имейл или парола.</div>
+    <div class="alert error">@(Error == "locked" ? "Твърде много грешни опити. Опитайте отново след 15 минути." : "Грешен имейл или парола.")</div>
 }
 <form method="post" action="/account/login">
     <AntiforgeryToken />

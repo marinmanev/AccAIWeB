@@ -2,6 +2,7 @@ using System.Text.Json;
 using AccAI.Core.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace AccAI.Data;
 
@@ -62,6 +63,20 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
         typeof(Item), typeof(Warehouse), typeof(StockMovement), typeof(FixedAsset), typeof(DepreciationRun),
         typeof(Payment), typeof(VatReturn), typeof(Employee), typeof(PayrollRun),
     ];
+
+    /// <summary>All stored times are UTC. Values read back from SQLite (for example from an
+    /// .accai file) have no kind, and PostgreSQL refuses those, so mark them UTC.</summary>
+    protected override void ConfigureConventions(ModelConfigurationBuilder c)
+    {
+        c.Properties<DateTime>().HaveConversion<UtcConverter>();
+    }
+
+    private sealed class UtcConverter : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime, DateTime>
+    {
+        public UtcConverter() : base(v => Utc(v), v => DateTime.SpecifyKind(v, DateTimeKind.Utc)) { }
+        private static DateTime Utc(DateTime v) =>
+            v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : DateTime.SpecifyKind(v, DateTimeKind.Utc);
+    }
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -157,8 +172,15 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     {
         if (OfficeId is not int office) return;
         ChangeTracker.DetectChanges();
+        var entries = ChangeTracker.Entries().ToList();
+        // Keys of every tracked row: those were loaded through the filters or are being added now.
+        var tracked = new HashSet<(IEntityType, object)>();
+        foreach (var t in entries)
+            if (t.Metadata.FindPrimaryKey() is { Properties.Count: 1 } k && t.Property(k.Properties[0].Name).CurrentValue is { } v)
+                tracked.Add((t.Metadata, v));
+        var visible = new HashSet<(IEntityType, int)>();
         HashSet<int>? own = null;
-        foreach (var e in ChangeTracker.Entries())
+        foreach (var e in entries)
         {
             if (e.State is EntityState.Unchanged or EntityState.Detached) continue;
             switch (e.Entity)
@@ -177,11 +199,10 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
                 case AuditEntry:
                     continue;
             }
-            if (e.State != EntityState.Deleted) CheckReferences(e);
+            if (e.State != EntityState.Deleted) CheckReferences(e, tracked, visible);
             // A changed or deleted row must itself be one the office can see, even when it was attached rather than loaded.
             if (e.State != EntityState.Added && e.Metadata.GetQueryFilter() != null && e.Metadata.FindPrimaryKey() is { Properties.Count: 1 } pk &&
-                e.Property(pk.Properties[0].Name).OriginalValue is int rowId &&
-                !(bool)VisibleMethod.MakeGenericMethod(e.Metadata.ClrType).Invoke(this, [pk.Properties[0].Name, rowId])!)
+                e.Property(pk.Properties[0].Name).OriginalValue is int rowId && !Visible(e.Metadata, pk.Properties[0].Name, rowId, visible))
                 throw Denied();
             var prop = e.Metadata.FindProperty("CompanyId");
             if (prop == null || prop.ClrType != typeof(int)) continue;
@@ -189,8 +210,8 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
             var current = (int)e.Property("CompanyId").CurrentValue!;
             var original = (int)e.Property("CompanyId").OriginalValue!;
             // A company added in this same save has a temporary id, so it isn't in "own" yet.
-            var addedCompany = ChangeTracker.Entries<Company>().Any(c => c.State == EntityState.Added && c.Entity.Id == current);
-            if (!(own.Contains(current) || addedCompany) || (e.State != EntityState.Added && !own.Contains(original))) throw Denied();
+            var ok = own.Contains(current) || tracked.Contains((Model.FindEntityType(typeof(Company))!, current)) && entries.Any(c => c.Entity is Company { Id: var id } && id == current && c.State == EntityState.Added);
+            if (!ok || (e.State != EntityState.Added && !own.Contains(original))) throw Denied();
         }
     }
 
@@ -198,7 +219,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     /// Every row this one points to (account, contact, document, employee...) must be visible to the office.
     /// Stops ids picked from another office's data, e.g. a forged value in a drop-down.
     /// </summary>
-    private void CheckReferences(EntityEntry e)
+    private void CheckReferences(EntityEntry e, HashSet<(IEntityType, object)> tracked, HashSet<(IEntityType, int)> visible)
     {
         foreach (var fk in e.Metadata.GetForeignKeys())
         {
@@ -206,13 +227,18 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
             var principal = fk.PrincipalEntityType;
             if (principal.GetQueryFilter() == null) continue;
             if (e.Property(fk.Properties[0].Name).CurrentValue is not int id) continue;
-            if (fk.Properties[0].Name == "CompanyId") continue; // checked against the office's companies below
-            var key = principal.FindPrimaryKey()!.Properties[0].Name;
-            // Rows tracked by this context were loaded through the filters or are being added now.
-            var tracked = ChangeTracker.Entries().Any(t => t.Metadata == principal && Equals(t.Property(key).CurrentValue, id));
-            if (tracked) continue;
-            if (!(bool)VisibleMethod.MakeGenericMethod(principal.ClrType).Invoke(this, [key, id])!) throw Denied();
+            if (fk.Properties[0].Name == "CompanyId") continue; // checked against the office's companies
+            if (tracked.Contains((principal, id))) continue;
+            if (!Visible(principal, principal.FindPrimaryKey()!.Properties[0].Name, id, visible)) throw Denied();
         }
+    }
+
+    private bool Visible(IEntityType type, string key, int id, HashSet<(IEntityType, int)> cache)
+    {
+        if (cache.Contains((type, id))) return true;
+        if (!(bool)VisibleMethod.MakeGenericMethod(type.ClrType).Invoke(this, [key, id])!) return false;
+        cache.Add((type, id));
+        return true;
     }
 
     private static readonly System.Reflection.MethodInfo VisibleMethod =
@@ -223,6 +249,13 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     private static int? OriginalOffice(EntityEntry e) => (int?)e.Property("OfficeId").OriginalValue;
 
     private static InvalidOperationException Denied() => new("Достъпът до данни на друг офис е забранен.");
+
+    /// <summary>Saves without writing audit rows, for copying an existing audit trail. The office walls still apply.</summary>
+    public Task<int> SaveChangesWithoutAuditAsync(CancellationToken ct = default)
+    {
+        GuardOffice();
+        return base.SaveChangesAsync(true, ct);
+    }
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
@@ -251,7 +284,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
             if (e.Entity is AuditEntry || e.State is EntityState.Unchanged or EntityState.Detached) continue;
             var changes = e.Properties
                 .Where(p => e.State != EntityState.Modified || p.IsModified)
-                .Where(p => p.Metadata.Name != nameof(User.PasswordHash))
+                .Where(p => p.Metadata.Name is not (nameof(User.PasswordHash) or nameof(Office.AssistantKeyProtected)))
                 .ToDictionary(p => p.Metadata.Name, p => e.State == EntityState.Deleted ? p.OriginalValue : p.CurrentValue);
             list.Add((e, e.State.ToString(), changes));
         }

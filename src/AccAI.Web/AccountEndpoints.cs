@@ -25,11 +25,18 @@ public static class AccountEndpoints
         var g = app.MapGroup("/account").RequireRateLimiting("account");
 
         g.MapPost("/login", async ([FromForm] string email, [FromForm] string password, [FromForm] string? returnUrl,
-            HttpContext ctx, DbContextOptions<AccAIDbContext> options) =>
+            HttpContext ctx, DbContextOptions<AccAIDbContext> options, LoginThrottle throttle) =>
         {
+            email ??= "";
+            if (throttle.IsLocked(email)) return Results.Redirect("/account/login?error=locked&email=" + Uri.EscapeDataString(email));
             await using var db = new AccAIDbContext(options);
-            var user = await new OfficeService(db).AuthenticateAsync(email ?? "", password ?? "");
-            if (user == null) return Results.Redirect("/account/login?error=1&email=" + Uri.EscapeDataString(email ?? ""));
+            var user = await new OfficeService(db).AuthenticateAsync(email, password ?? "");
+            if (user == null)
+            {
+                throttle.Failed(email);
+                return Results.Redirect("/account/login?error=1&email=" + Uri.EscapeDataString(email));
+            }
+            throttle.Succeeded(email);
             await SignInAsync(ctx, user);
             return Results.LocalRedirect(SafeReturn(returnUrl));
         });

@@ -1,0 +1,130 @@
+@page "/archive"
+@inherits AppPage
+<PageTitle>Архив · AccAI</PageTitle>
+<h1>Архив и пренасяне на фирми</h1>
+<Errors List="ErrorList" Notice="@Notice" />
+
+<p class="muted" style="max-width:760px">
+    Файлът <b>.accai</b> съдържа една фирма с всичките ѝ данни. Същият файл се чете и записва от настолната програма AccAI,
+    така че фирма може да се пренася между настолната и уеб версията в двете посоки.
+</p>
+
+<div class="card" style="max-width:760px">
+    <h2 style="margin-top:0">Изтегляне на фирма</h2>
+    @if (S.Company == null)
+    {
+        <p class="muted">Няма отворена фирма.</p>
+    }
+    else
+    {
+        <p>Записва <b>@S.Company.Name</b> (ЕИК @S.Company.Eik) като файл .accai.</p>
+        <button class="primary" disabled="@(Busy || !S.CanEdit)" @onclick="ExportAsync">Изтегли .accai</button>
+    }
+</div>
+
+@if (S.IsAdmin)
+{
+    <div class="card" style="max-width:760px; margin-top:16px">
+        <h2 style="margin-top:0">Качване на фирма</h2>
+        <p>Изберете файл .accai, записан от настолната програма или от уеб версията.</p>
+        <label class="button">Избери файл .accai
+            <InputFile accept=".accai" OnChange="UploadAsync" style="display:none" />
+        </label>
+        @if (_upload != null)
+        {
+            <div style="margin-top:12px">
+                <p>Във файла: <b>@_upload.Info.Name</b> (ЕИК @_upload.Info.Eik)</p>
+                @if (_upload.Existing != null)
+                {
+                    <p class="alert error">В офиса вече има фирма с този ЕИК: „@_upload.Existing.Name“. Ако продължите, тя ще бъде заменена изцяло с данните от файла.</p>
+                }
+                <div class="toolbar">
+                    <button class="primary" disabled="@Busy" @onclick="ImportAsync">@(_upload.Existing != null ? "Замени фирмата" : "Добави фирмата")</button>
+                    <button disabled="@Busy" @onclick="() => _upload = null">Откажи</button>
+                </div>
+            </div>
+        }
+    </div>
+
+    @if (S.Company != null)
+    {
+        <div class="card" style="max-width:760px; margin-top:16px">
+            <h2 style="margin-top:0">Изтриване на фирма</h2>
+            <p>Изтрива <b>@S.Company.Name</b> и всичките ѝ данни от сървъра. Преди това файлът .accai се изтегля автоматично като резервно копие.</p>
+            <label>За потвърждение напишете ЕИК на фирмата<input @bind="_confirmEik" @bind:event="oninput" /></label>
+            <button class="danger" disabled="@(Busy || _confirmEik.Trim() != S.Company.Eik)" @onclick="DeleteAsync">Изтегли копие и изтрий</button>
+        </div>
+    }
+}
+
+@code {
+    private sealed record Upload(byte[] File, AccAI.Data.Backup.DataTransfer.CompanyFileInfo Info, Company? Existing);
+
+    private Upload? _upload;
+    private string _confirmEik = "";
+
+    protected override bool NeedsCompany => false;
+
+    private string FileName(Company c) => SafeFileName($"{c.Name} {c.Eik} {DateTime.Now:yyyy-MM-dd}") + ".accai";
+
+    private async Task ExportAsync()
+    {
+        var company = S.Company!;
+        await TryAsync(async () =>
+        {
+            S.RequireEdit();
+            var bytes = await S.Run(s => AccAI.Data.Backup.CompanyTransfer.ExportAsync(s.Db, company.Id));
+            await DownloadAsync(FileName(company), bytes);
+        });
+    }
+
+    private async Task UploadAsync(InputFileChangeEventArgs e)
+    {
+        _upload = null;
+        await TryAsync(async () =>
+        {
+            S.RequireAdmin();
+            if (e.File.Size > MaxUpload) throw new ValidationFailedException([$"Файлът е по-голям от {MaxUpload / 1024 / 1024} MB."]);
+            using var ms = new MemoryStream();
+            await e.File.OpenReadStream(MaxUpload).CopyToAsync(ms);
+            var bytes = ms.ToArray();
+            AccAI.Data.Backup.DataTransfer.CompanyFileInfo info;
+            try { info = AccAI.Data.Backup.CompanyTransfer.ReadInfo(bytes); }
+            catch (ValidationFailedException) { throw; }
+            catch (Exception) { throw new ValidationFailedException(["Файлът не е валиден файл на AccAI (.accai)."]); }
+            var existing = S.Companies.FirstOrDefault(c => c.Eik == info.Eik);
+            _upload = new Upload(bytes, info, existing);
+        });
+    }
+
+    private const long MaxUpload = 200L * 1024 * 1024;
+
+    private async Task ImportAsync()
+    {
+        var upload = _upload!;
+        if (upload.Existing != null && !await ConfirmAsync($"Фирмата „{upload.Existing.Name}“ ще бъде заменена. Продължаване?")) return;
+        if (await TryAsync(async () =>
+            {
+                S.RequireAdmin();
+                var id = await S.Run(s => AccAI.Data.Backup.CompanyTransfer.ImportAsync(s.Db, upload.File, upload.Existing?.Id));
+                _upload = null;
+                await S.ReloadCompaniesAsync(id);
+            }, $"Фирмата „{upload.Info.Name}“ е качена и отворена."))
+            StateHasChanged();
+    }
+
+    private async Task DeleteAsync()
+    {
+        var company = S.Company!;
+        if (!await ConfirmAsync($"Фирмата „{company.Name}“ ще бъде изтрита окончателно. Продължаване?")) return;
+        await TryAsync(async () =>
+        {
+            S.RequireAdmin();
+            var bytes = await S.Run(s => AccAI.Data.Backup.CompanyTransfer.ExportAsync(s.Db, company.Id));
+            await DownloadAsync(FileName(company), bytes);
+            await S.Run(s => AccAI.Data.Backup.CompanyTransfer.DeleteAsync(s.Db, company.Id));
+            _confirmEik = "";
+            await S.ReloadCompaniesAsync();
+        }, $"Фирмата „{company.Name}“ е изтрита. Копието е изтеглено.");
+    }
+}

@@ -1,0 +1,257 @@
+@page "/office"
+@using AccAI.Data.Backup
+@inherits AppPage
+@inject AssistantKeys Keys
+@inject AssistantUsage Usage
+<PageTitle>Офис и потребители · AccAI</PageTitle>
+<h1>Офис и потребители</h1>
+<Errors List="ErrorList" Notice="@Notice" />
+
+@if (!S.IsAdmin)
+{
+    <p class="muted">Тази страница е само за администратори на офиса.</p>
+}
+else
+{
+    <div class="card" style="max-width:900px">
+        <h2 style="margin-top:0">Офис</h2>
+        <div class="toolbar">
+            <label class="grow">Име на офиса<input @bind="_officeName" /></label>
+            <button disabled="@Busy" @onclick="RenameAsync">Запиши</button>
+        </div>
+        <p class="muted">Регистриран на @S.Office!.CreatedUtc.ToLocalTime().ToString("dd.MM.yyyy").</p>
+    </div>
+
+    <div class="card" style="max-width:900px; margin-top:16px">
+        <h2 style="margin-top:0">Потребители</h2>
+        <p class="muted">Всеки потребител влиза с имейла си и вижда всички фирми на офиса според ролята си.</p>
+        <div class="table-wrap">
+            <table class="grid">
+                <thead><tr><th>Имейл</th><th>Име</th><th>Роля</th><th>Активен</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var u in _users)
+                    {
+                        <tr>
+                            <td>@u.UserName</td><td>@u.FullName</td><td>@Roles.Short(u.Role)</td><td>@(u.IsActive ? "да" : "не")</td>
+                            <td style="white-space:nowrap; display:flex; gap:12px">
+                                <button class="link" @onclick="() => Edit(u)">Редакция</button>
+                                @if (u.Id != S.User!.Id) { <button class="link" @onclick="() => ResetAsync(u)">Нова парола</button> }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div class="toolbar" style="margin-top:8px"><button @onclick="New">Нов потребител</button></div>
+        @if (_password != null)
+        {
+            <div class="alert ok">
+                Временна парола за <b>@_password.Value.User</b>: <code style="font-size:1.1em">@_password.Value.Password</code><br />
+                Предайте я на потребителя. При първото влизане ще трябва да избере своя парола. Паролата не се показва повторно.
+            </div>
+        }
+    </div>
+
+    <div class="card" style="max-width:900px; margin-top:16px">
+        <h2 style="margin-top:0">AI асистент</h2>
+        @if (_ownKey)
+        {
+            <p>Асистентът използва <b>собствения API ключ на офиса</b>. Няма дневен лимит от сървъра; разходите се плащат към Anthropic от вас.</p>
+            <button class="danger" disabled="@Busy" @onclick="() => SaveKeyAsync(null)">Премахни ключа</button>
+        }
+        else
+        {
+            @if (Usage.ServerKey != null)
+            {
+                <p>Асистентът използва общия ключ на сървъра, до @Usage.DailyLimit съобщения на ден за целия офис.</p>
+            }
+            else
+            {
+                <p>На сървъра няма общ ключ. За да работи асистентът, въведете API ключ на офиса от console.anthropic.com.</p>
+            }
+            <div class="toolbar">
+                <label class="grow">API ключ на офиса (Anthropic)<input type="password" @bind="_key" autocomplete="off" placeholder="sk-ant-..." /></label>
+                <button disabled="@(Busy || string.IsNullOrWhiteSpace(_key))" @onclick="() => SaveKeyAsync(_key)">Запиши ключа</button>
+            </div>
+            <p class="muted">Ключът се пази криптиран и не се показва отново.</p>
+        }
+    </div>
+
+    <div class="card" style="max-width:900px; margin-top:16px">
+        <h2 style="margin-top:0">Данни на офиса</h2>
+        <p>Изтегля всичко, което пазим за офиса: всяка фирма като файл .accai (отваря се и в настолната програма), потребителите (без пароли) и дневника на промените.</p>
+        <button disabled="@Busy" @onclick="ExportAsync">Изтегли всички данни (ZIP)</button>
+
+        <h3 style="margin-top:24px">Закриване на офиса</h3>
+        <p>Изтрива окончателно офиса, всички фирми, потребители и дневника. Преди това ZIP с всички данни се изтегля автоматично.</p>
+        <label>За потвърждение напишете името на офиса<input @bind="_confirmName" @bind:event="oninput" /></label>
+        <button class="danger" disabled="@(Busy || _confirmName.Trim() != S.Office!.Name)" @onclick="CloseOfficeAsync">Изтегли данните и закрий офиса</button>
+    </div>
+
+    @if (_form != null)
+    {
+        <Modal Title="@(_form.Id == 0 ? "Нов потребител" : "Редакция на потребител")" OnClose="() => _form = null">
+            <ChildContent>
+                <Errors List="_formErrors" />
+                @if (_form.Id == 0)
+                {
+                    <label>Имейл (с него влиза)<input type="email" @bind="_form.UserName" /></label>
+                }
+                else
+                {
+                    <p><b>@_form.UserName</b></p>
+                }
+                <label>Име и фамилия<input @bind="_form.FullName" /></label>
+                <label>Роля
+                    <select @bind="_form.Role">
+                        @foreach (var r in Roles.All) { <option value="@r.Value">@r.Text</option> }
+                    </select>
+                </label>
+                @if (_form.Id != 0) { <label class="check"><input type="checkbox" @bind="_form.IsActive" /> Активен</label> }
+            </ChildContent>
+            <Footer>
+                <button class="primary" disabled="@Busy" @onclick="SaveUserAsync">Запиши</button>
+                <button @onclick="() => _form = null">Откажи</button>
+            </Footer>
+        </Modal>
+    }
+}
+
+@code {
+    private List<User> _users = [];
+    private User? _form;
+    private readonly List<string> _formErrors = [];
+    private (string User, string Password)? _password;
+    private string _officeName = "", _key = "", _confirmName = "";
+    private bool _ownKey;
+
+    protected override bool NeedsCompany => false;
+
+    protected override async Task LoadAsync()
+    {
+        if (!S.IsAdmin) return;
+        _users = await S.Run(s => s.Users.ListAsync());
+        var officeId = S.OfficeId!.Value;
+        var office = await S.Run(s => s.Db.Offices.AsNoTracking().SingleAsync(o => o.Id == officeId));
+        _officeName = office.Name;
+        _ownKey = office.AssistantKeyProtected != null;
+    }
+
+    private void New() { _formErrors.Clear(); _form = new User { Role = UserRole.Accountant, IsActive = true }; }
+
+    private void Edit(User u)
+    {
+        _formErrors.Clear();
+        _form = new User { Id = u.Id, UserName = u.UserName, FullName = u.FullName, Role = u.Role, IsActive = u.IsActive };
+    }
+
+    private static string TemporaryPassword()
+    {
+        const string chars = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        return new string(Enumerable.Range(0, 12).Select(_ => chars[System.Security.Cryptography.RandomNumberGenerator.GetInt32(chars.Length)]).ToArray());
+    }
+
+    private async Task SaveUserAsync()
+    {
+        var form = _form!;
+        _formErrors.Clear();
+        try
+        {
+            S.RequireAdmin();
+            if (form.Id == 0)
+            {
+                var email = form.UserName.Trim().ToLowerInvariant();
+                if (!OfficeService.IsEmail(email)) throw new ValidationFailedException(["Въведете валиден имейл."]);
+                if (string.IsNullOrWhiteSpace(form.FullName)) throw new ValidationFailedException(["Въведете име и фамилия."]);
+                var password = TemporaryPassword();
+                await S.Run(async s =>
+                {
+                    var user = await s.Users.CreateAsync(email, form.FullName.Trim(), password, form.Role);
+                    await s.Users.ChangePasswordAsync(user.Id, password, mustChange: true);
+                });
+                _password = (email, password);
+            }
+            else
+            {
+                await S.Run(s => s.Users.UpdateAsync(form.Id, form.FullName, form.Role, form.IsActive));
+                if (form.Id == S.User!.Id)
+                    S.RefreshUser(await S.Run(s => s.Db.Users.AsNoTracking().SingleAsync(u => u.Id == form.Id)));
+            }
+            _form = null;
+            await LoadAsync();
+        }
+        catch (ValidationFailedException ex) { _formErrors.AddRange(ex.Errors); }
+    }
+
+    private async Task ResetAsync(User u)
+    {
+        if (!await ConfirmAsync($"Нова временна парола за {u.UserName}? Старата спира да работи.")) return;
+        var password = TemporaryPassword();
+        if (await TryAsync(async () =>
+            {
+                S.RequireAdmin();
+                await S.Run(s => s.Users.ChangePasswordAsync(u.Id, password, mustChange: true));
+            }))
+            _password = (u.UserName, password);
+    }
+
+    private async Task RenameAsync()
+    {
+        var name = _officeName.Trim();
+        await TryAsync(async () =>
+        {
+            S.RequireAdmin();
+            if (name.Length < 2) throw new ValidationFailedException(["Въведете име на офиса."]);
+            var officeId = S.OfficeId!.Value;
+            await S.Run(async s =>
+            {
+                var office = await s.Db.Offices.SingleAsync(o => o.Id == officeId);
+                office.Name = name;
+                await s.Db.SaveChangesAsync();
+            });
+            S.Office!.Name = name;
+        }, "Името е записано.");
+    }
+
+    private async Task SaveKeyAsync(string? key)
+    {
+        if (key != null && !key.Trim().StartsWith("sk-ant-", StringComparison.Ordinal))
+        {
+            ErrorList.Clear();
+            ErrorList.Add("Ключът на Anthropic започва с „sk-ant-“.");
+            return;
+        }
+        if (await TryAsync(() => Keys.SaveAsync(S, key), key == null ? "Ключът е премахнат." : "Ключът е записан."))
+        {
+            _key = "";
+            await LoadAsync();
+        }
+    }
+
+    private async Task<byte[]> ZipAsync() => await S.Run(s => OfficeTransfer.ExportAsync(s.Db));
+
+    private string ZipName => SafeFileName($"AccAI {S.Office!.Name} {DateTime.Now:yyyy-MM-dd}") + ".zip";
+
+    private async Task ExportAsync() => await TryAsync(async () =>
+    {
+        S.RequireAdmin();
+        await DownloadAsync(ZipName, await ZipAsync(), "application/zip");
+    });
+
+    private async Task CloseOfficeAsync()
+    {
+        if (!await ConfirmAsync($"Офисът „{S.Office!.Name}“ и всички негови данни ще бъдат изтрити окончателно. Продължаване?")) return;
+        if (await TryAsync(async () =>
+            {
+                S.RequireAdmin();
+                await DownloadAsync(ZipName, await ZipAsync(), "application/zip");
+                await S.Run(s => OfficeTransfer.DeleteAsync(s.Db));
+                Log.LogInformation("Office {OfficeId} was closed by {User}", S.OfficeId, S.UserName);
+            }))
+        {
+            // Give the browser a moment to save the file before the page goes away.
+            await Task.Delay(1500);
+            Nav.NavigateTo("/account/signout", forceLoad: true);
+        }
+    }
+}

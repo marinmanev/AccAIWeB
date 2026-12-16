@@ -10,6 +10,18 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using QuestPDF.Infrastructure;
 
+// The Docker health check runs the app with this flag: the image has no curl.
+if (args.Contains("--health-probe"))
+{
+    try
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+        var r = await http.GetAsync("http://127.0.0.1:8080/health");
+        return r.IsSuccessStatusCode ? 0 : 1;
+    }
+    catch { return 1; }
+}
+
 QuestPDF.Settings.License = LicenseType.Community;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -62,8 +74,12 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 // SAF-T files are checked against the schema in this folder; the server administrator puts NAP's newest XSD there.
 AccAI.Data.Saft.NapSchemaStore.Folder = config["Saft:SchemaFolder"] ?? Path.Combine(builder.Environment.ContentRootPath, "nap");
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<LoginThrottle>();
 builder.Services.AddScoped<AppSession>();
+builder.Services.AddScoped<AssistantState>();
 builder.Services.AddSingleton<AssistantUsage>();
+builder.Services.AddSingleton<AssistantKeys>();
 builder.Services.AddSingleton<LegalOptions>(_ => config.GetSection("Legal").Get<LegalOptions>() ?? new LegalOptions());
 builder.Services.AddSingleton<SignUpOptions>(_ => config.GetSection("SignUp").Get<SignUpOptions>() ?? new SignUpOptions());
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
@@ -85,6 +101,9 @@ app.Use(async (ctx, next) =>
     h["X-Frame-Options"] = "DENY";
     h["Referrer-Policy"] = "same-origin";
     h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+    // Only this site's own scripts run; Blazor talks back over a WebSocket to the same host.
+    h["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+                                   "connect-src 'self' ws: wss:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
     await next();
 });
 app.UseStaticFiles();
@@ -97,7 +116,8 @@ app.MapGet("/health", () => Results.Ok("ok")).AllowAnonymous();
 AccountEndpoints.Map(app);
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
-app.Run();
+await app.RunAsync();
+return 0;
 
 /// <summary>Lets tests start the app with WebApplicationFactory.</summary>
 public partial class Program;

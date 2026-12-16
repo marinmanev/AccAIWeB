@@ -11,4 +11,6 @@ public class Office
     public DateTime CreatedUtc { get; set; }
     /// <summary>A disabled office can't sign in. Its data is kept.</summary>
     public bool IsActive { get; set; } = true;
+    /// <summary>The office's own Anthropic API key for the AI assistant, encrypted by the web server. Null uses the server's key.</summary>
+    public string? AssistantKeyProtected { get; set; }
 }

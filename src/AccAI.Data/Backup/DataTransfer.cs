@@ -10,7 +10,7 @@ namespace AccAI.Data.Backup;
 public static class DataTransfer
 {
     /// <summary>Tables that hang off a parent row instead of carrying a CompanyId.</summary>
-    private static readonly (string Table, string Column, string Parent)[] Children =
+    internal static readonly (string Table, string Column, string Parent)[] Children =
     {
         ("JournalLines", "JournalEntryId", "JournalEntries"),
         ("DocumentLines", "DocumentId", "Documents"),
@@ -23,7 +23,7 @@ public static class DataTransfer
     /// Copy order for importing one company, with the columns that point to other rows.
     /// A reference to a table that comes later (or to the same table) is filled in by a second pass.
     /// </summary>
-    private static readonly (string Table, (string Column, string Target)[] Refs)[] Plan =
+    internal static readonly (string Table, (string Column, string Target)[] Refs)[] Plan =
     {
         ("Companies", []),
         ("FiscalYears", [("CompanyId", "Companies")]),
@@ -257,7 +257,7 @@ public static class DataTransfer
     // ---------- helpers ----------
 
     /// <summary>Copies a backup to a temp file and upgrades it to the current schema, so the original is never changed.</summary>
-    private static string PrepareCopy(string path)
+    internal static string PrepareCopy(string path)
     {
         var work = Path.Combine(Path.GetTempPath(), $"accai-import-{Guid.NewGuid():N}.db");
         try
@@ -280,7 +280,7 @@ public static class DataTransfer
         }
     }
 
-    private static CompanyFileInfo SingleCompany(SqliteConnection c)
+    internal static CompanyFileInfo SingleCompany(SqliteConnection c)
     {
         using var cmd = c.CreateCommand();
         cmd.CommandText = "SELECT Name, Eik FROM Companies";
@@ -312,7 +312,7 @@ public static class DataTransfer
     private static string ConnectionString(string path, bool readOnly = false) =>
         new SqliteConnectionStringBuilder { DataSource = path, Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString();
 
-    private static SqliteConnection Open(string path, bool readOnly = false)
+    internal static SqliteConnection Open(string path, bool readOnly = false)
     {
         var c = new SqliteConnection(ConnectionString(path, readOnly));
         c.Open();
@@ -349,7 +349,7 @@ public static class DataTransfer
 
     private static string Q(string name) => "\"" + name.Replace("\"", "\"\"") + "\"";
 
-    private static void Delete(string path)
+    internal static void Delete(string path)
     {
         SqliteConnection.ClearAllPools();
         try { File.Delete(path); } catch (IOException) { }

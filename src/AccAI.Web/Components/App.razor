@@ -10,6 +10,7 @@
 </head>
 <body>
     <Routes @rendermode="PageRenderMode" />
+    <div id="blazor-error-ui">Възникна грешка. <a href="" class="reload">Презареди страницата</a></div>
     <script src="_framework/blazor.web.js"></script>
     <script src="app.js"></script>
 </body>
@@ -20,5 +21,6 @@
 
     // Sign-in and sign-up are plain pages that post a form, because only a normal request can set the cookie.
     private IComponentRenderMode? PageRenderMode =>
-        HttpContext.Request.Path.StartsWithSegments("/account") || HttpContext.Request.Path.StartsWithSegments("/legal") ? null : InteractiveServer;
+        HttpContext.Request.Path.StartsWithSegments("/account") || HttpContext.Request.Path.StartsWithSegments("/legal") ||
+        HttpContext.Request.Path.StartsWithSegments("/error") ? null : InteractiveServer;
 }

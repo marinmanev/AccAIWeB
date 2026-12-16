@@ -111,3 +111,6 @@ table.grid input, table.grid select { width: 100%; }
   .form-grid .span2 { grid-column: auto; }
   .company-picker select { width: 180px; }
 }
+
+#blazor-error-ui { display: none; position: fixed; bottom: 0; left: 0; right: 0; z-index: 1000; padding: 10px 16px; background: var(--err-bg); color: var(--danger); box-shadow: 0 -1px 4px rgba(0,0,0,.15); }
+#blazor-error-ui a { color: inherit; font-weight: 600; margin-left: 8px; }

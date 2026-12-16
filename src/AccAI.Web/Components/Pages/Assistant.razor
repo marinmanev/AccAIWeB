@@ -1,0 +1,149 @@
+@page "/assistant"
+@inherits AppPage
+@using AccAI.Data.Ai
+@inject AssistantState Chat
+@inject AssistantKeys Keys
+@inject AssistantUsage Usage
+<PageTitle>AI асистент · AccAI</PageTitle>
+<div class="chat">
+    <div class="toolbar" style="justify-content:space-between">
+        <h1 style="margin:0">AI асистент</h1>
+        <div class="toolbar" style="margin:0">
+            <span class="muted small">@KeyText</span>
+            <button @onclick="NewChat">Нов разговор</button>
+        </div>
+    </div>
+    <Errors List="ErrorList" />
+    <div class="messages" @ref="_messages">
+        <div class="msg assistant">Здравейте! Питайте ме за салда, оборотна ведомост, неплатени фактури, ДДС или отчетите на „@S.Company?.Name“. Мога и да предложа счетоводна статия, която вие одобрявате.</div>
+        @foreach (var item in Chat.Items)
+        {
+            if (item is AssistantState.Bubble b)
+            {
+                <div class="msg @(b.FromUser ? "user" : "assistant")" style="@BubbleStyle(b)">@b.Text</div>
+            }
+            else if (item is AssistantState.Proposal p)
+            {
+                <div class="msg assistant" style="border-color:#93c5fd; white-space:normal">
+                    <b>Предложена статия (не е осчетоводена)</b>
+                    <div>@Date(p.Entry.Date) · @p.Entry.Description</div>
+                    @if (p.Entry.Reason.Length > 0) { <div class="muted">@p.Entry.Reason</div> }
+                    <table class="grid" style="margin:6px 0">
+                        <thead><tr><th>Сметка</th><th>Име</th><th>Контрагент</th><th class="num">Дебит</th><th class="num">Кредит</th></tr></thead>
+                        <tbody>
+                            @foreach (var l in p.Entry.Lines)
+                            {
+                                <tr><td>@l.AccountCode</td><td>@l.AccountName</td><td>@l.ContactName</td><td class="num">@(l.Debit == 0 ? "" : Money(l.Debit))</td><td class="num">@(l.Credit == 0 ? "" : Money(l.Credit))</td></tr>
+                            }
+                            <tr class="total"><td colspan="3">Общо</td><td class="num">@Money(p.Entry.TotalDebit)</td><td class="num">@Money(p.Entry.TotalCredit)</td></tr>
+                        </tbody>
+                    </table>
+                    <div class="toolbar" style="margin:0">
+                        <button class="primary" disabled="@(p.Done || !S.CanEdit)" @onclick="() => ApproveAsync(p)">Одобри и осчетоводи</button>
+                        <button disabled="@p.Done" @onclick="() => Reject(p)">Откажи</button>
+                        <span>@(S.CanEdit ? p.Result : "Нямате права да осчетоводявате.")</span>
+                    </div>
+                </div>
+            }
+        }
+        @if (Chat.Busy) { <div class="msg activity">@(Chat.Status.Length > 0 ? Chat.Status : "Асистентът мисли…")</div> }
+    </div>
+    <div class="input">
+        <textarea @bind="_input" @bind:event="oninput" @onkeydown="KeyDown" placeholder="Напишете въпрос… (Enter изпраща, Shift+Enter за нов ред)" disabled="@(_key.Key == null)"></textarea>
+        @if (Chat.Busy) { <button @onclick="() => Chat.Cancel?.Cancel()">Спри</button> }
+        else { <button class="primary" disabled="@(_key.Key == null || string.IsNullOrWhiteSpace(_input))" @onclick="SendAsync">Изпрати</button> }
+    </div>
+</div>
+
+@code {
+    private ElementReference _messages;
+    private string _input = "";
+    private AssistantKeys.Choice _key = new(null, false, false);
+
+    private string KeyText => _key.IsOwn ? "Използва се API ключът на офиса."
+        : _key.IsServer ? $"Оставащи съобщения днес: {Usage.LeftToday(S.OfficeId!.Value)} от {Usage.DailyLimit}."
+        : S.IsAdmin ? "Няма API ключ. Добавете ключа на офиса в „Офис и потребители“." : "Няма API ключ. Помолете администратора на офиса да добави ключ.";
+
+    protected override async Task LoadAsync()
+    {
+        if (Chat.CompanyId != S.CompanyId) Chat.Reset(S.CompanyId);
+        _key = await Keys.ForAsync(S);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender) => await Js.InvokeVoidAsync("accai.scrollToEnd", _messages);
+
+    private void NewChat() => Chat.Reset(S.CompanyId);
+
+    private static string BubbleStyle(AssistantState.Bubble b) =>
+        (b.Warning ? "background:#fff4e5;" : "") + (b.Text.Contains('|') ? "font-family:Consolas,monospace;font-size:13px;" : "");
+
+    private static void Reject(AssistantState.Proposal p)
+    {
+        p.Done = true;
+        p.Result = "Отказана.";
+    }
+
+    private async Task KeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.ShiftKey && !Chat.Busy && _key.Key != null) await SendAsync();
+    }
+
+    private AssistantChat CreateChat(string key)
+    {
+        var tools = new AssistantTools(S.CreateDb, S.CompanyId);
+        tools.ProposalMade += p => Chat.Items.Add(new AssistantState.Proposal(p));
+        var chat = new AssistantChat(tools, key);
+        chat.Activity += a => { Chat.Status = a.Label; InvokeAsync(StateHasChanged); };
+        return chat;
+    }
+
+    private async Task SendAsync()
+    {
+        var text = _input.Trim();
+        if (text.Length == 0 || Chat.Busy) return;
+        ErrorList.Clear();
+        _key = await Keys.ForAsync(S);
+        if (_key.Key is not { } key) return;
+        if (_key.IsServer && !Usage.TryUse(S.OfficeId!.Value))
+        {
+            ErrorList.Add($"Дневният лимит от {Usage.DailyLimit} съобщения към асистента е изчерпан. Опитайте утре или добавете API ключ на офиса.");
+            return;
+        }
+        if (Chat.Chat == null || Chat.ChatKey != key) { Chat.Chat = CreateChat(key); Chat.ChatKey = key; }
+        _input = "";
+        Chat.Items.Add(new AssistantState.Bubble(text, true));
+        Chat.Busy = true;
+        Chat.Status = "";
+        var chat = Chat.Chat;
+        var cts = Chat.Cancel = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        StateHasChanged();
+        try
+        {
+            var reply = await Task.Run(() => chat.SendAsync(text, cts.Token));
+            if (chat != Chat.Chat) return; // A new conversation was started meanwhile.
+            Chat.Items.Add(new AssistantState.Bubble(reply.Text, false, reply.Refused || reply.Truncated));
+        }
+        catch (Exception ex)
+        {
+            if (chat != Chat.Chat) return;
+            Log.LogWarning(ex, "Assistant request failed");
+            Chat.Items.Add(new AssistantState.Bubble(AssistantChat.Describe(ex), false, true));
+        }
+        finally
+        {
+            if (chat == Chat.Chat) { Chat.Busy = false; Chat.Status = ""; }
+            cts.Dispose();
+            if (Chat.Cancel == cts) Chat.Cancel = null;
+        }
+    }
+
+    private async Task ApproveAsync(AssistantState.Proposal p)
+    {
+        p.Done = true;
+        JournalEntry? entry = null;
+        var companyId = Chat.CompanyId;
+        if (await TryAsync(async () => { S.RequireEdit(); entry = await S.Run(s => AssistantTools.PostAsync(s.Ledger, companyId, p.Entry)); }))
+            p.Result = $"Осчетоводена като статия № {entry!.Number}.";
+        else p.Done = false;
+    }
+}
