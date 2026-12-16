@@ -1,0 +1,10 @@
+**/bin
+**/obj
+**/keys
+**/*.db
+**/*.db-shm
+**/*.db-wal
+.git
+.github
+tests
+docs

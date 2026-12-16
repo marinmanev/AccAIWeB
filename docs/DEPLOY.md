@@ -1,0 +1,149 @@
+# Putting AccAI Web on a public server
+
+This guide takes a fresh Linux server to a running AccAI Web at `https://your-domain`, with HTTPS, daily backups
+and updates. It takes about half an hour.
+
+## What you need first
+
+| Thing | Why | Notes |
+| --- | --- | --- |
+| A Linux server (VPS) | Runs the app and the database | 2 CPU, 4 GB RAM, 40 GB disk is plenty to start. Pick a data centre in the EU (GDPR). Ubuntu 24.04. |
+| A domain name | The address offices open | Point an `A` record (and `AAAA` for IPv6) at the server's IP. |
+| An Anthropic API key (optional) | The AI assistant for offices that have no key of their own | From console.anthropic.com. Without it, each office enters its own key on the *Офис и потребители* page. |
+| Your details as the operator | Shown in the privacy policy and terms | Company or person name, e-mail, address, hosting provider. Have the texts checked by a lawyer before launch. |
+
+## 1. Install Docker
+
+```sh
+curl -fsSL https://get.docker.com | sh
+```
+
+## 2. Get the code and fill in the settings
+
+```sh
+git clone https://github.com/marinmanev/AccAIWeB.git /opt/accai
+cd /opt/accai
+cp .env.example .env
+nano .env
+```
+
+In `.env` set at least `POSTGRES_PASSWORD` (a long random string: `openssl rand -base64 32`) and the four `LEGAL_*`
+lines. `.env` holds secrets: never commit it.
+
+## 3. Start it
+
+```sh
+docker compose up -d --build
+docker compose ps          # both services "healthy" after a minute
+curl http://127.0.0.1:8080/health
+```
+
+The database is created and migrated on first start. The app listens only on `127.0.0.1:8080`; the outside world
+reaches it through the HTTPS proxy in the next step.
+
+## 4. HTTPS with Caddy
+
+Caddy gets and renews the Let's Encrypt certificate by itself.
+
+```sh
+apt install -y caddy
+cat > /etc/caddy/Caddyfile <<'CADDY'
+your-domain.bg {
+    encode gzip
+    reverse_proxy 127.0.0.1:8080
+    header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+}
+CADDY
+systemctl reload caddy
+```
+
+Open `https://your-domain.bg/account/signup` and register the first office.
+
+Keep ports 80 and 443 open and **nothing else** except SSH. The app trusts the `X-Forwarded-For` header for its
+sign-in limits, so it must only be reachable through Caddy.
+
+## 5. Backups
+
+Everything worth keeping is in two places:
+
+- the PostgreSQL database (all offices, companies and books);
+- the `keys` volume, which encrypts sign-in cookies and the offices' own AI keys. Without it, users have to sign in
+  again and offices have to re-enter their AI key; no accounting data is lost.
+
+A nightly dump, kept for 30 days:
+
+```sh
+mkdir -p /opt/accai-backups
+cat > /etc/cron.daily/accai-backup <<'SH'
+#!/bin/sh
+set -e
+cd /opt/accai
+f=/opt/accai-backups/accai-$(date +%F).sql.gz
+docker compose exec -T db pg_dump -U accai accai | gzip > "$f"
+docker run --rm -v accai_keys:/k -v /opt/accai-backups:/b busybox tar czf /b/keys-$(date +%F).tgz -C /k .
+find /opt/accai-backups -mtime +30 -delete
+SH
+chmod +x /etc/cron.daily/accai-backup
+```
+
+Copy `/opt/accai-backups` off the server too (another provider's storage box or S3 bucket). A backup on the same
+disk doesn't survive losing the server.
+
+To restore: `gunzip -c accai-DATE.sql.gz | docker compose exec -T db psql -U accai accai` on an empty database.
+
+Each office can also download all its own data at any time (*Офис и потребители → Изтегли всички данни*): one
+`.accai` file per company that the desktop program opens.
+
+## 6. Updates
+
+```sh
+cd /opt/accai
+git pull
+docker compose up -d --build
+```
+
+Database migrations run by themselves when the new version starts. Take a backup first.
+
+## 7. SAF-T schema
+
+SAF-T files are checked against NAP's XSD schema. The app has a built-in copy (v1.0.3). When NAP publishes a newer
+one on nra.bg, save it as `BG_SAFT_Schema.xsd` in the `nap` volume and every office uses it:
+
+```sh
+docker compose cp BG_SAFT_Schema.xsd web:/data/nap/BG_SAFT_Schema.xsd
+```
+
+## Settings
+
+All settings can be given in `.env` (see `docker-compose.yml`) or as environment variables with `__` between the
+parts, for example `Assistant__DailyMessagesPerOffice=50`.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `ConnectionStrings__AccAI` | set by compose | PostgreSQL connection |
+| `Database__Provider` | `Postgres` in the image | `Sqlite` for a single-file trial |
+| `SignUp__Enabled` | `true` | `false` closes public sign-up; existing offices keep working |
+| `Assistant__ApiKey` | empty | Server's Anthropic key, used by offices without their own |
+| `Assistant__DailyMessagesPerOffice` | `30` | Limit per office per day on the server's key |
+| `Legal__Operator`, `__Email`, `__Address`, `__Hosting` | empty | Shown on `/legal/privacy` and `/legal/terms` |
+| `DataProtection__KeysPath` | `/data/keys` | Where the encryption keys are kept |
+| `Saft__SchemaFolder` | `/data/nap` | NAP's SAF-T XSD files |
+
+## Security in place
+
+- Passwords hashed with PBKDF2; at least 8 characters.
+- Sign-in and sign-up limited to 10 tries per 5 minutes per IP address, and an e-mail address is locked for
+  15 minutes after 5 wrong passwords.
+- Every office is walled off in the database layer: queries only see its own rows, and writes into another office's
+  data are refused even with forged ids (covered by tests on SQLite and PostgreSQL).
+- Cookies are `HttpOnly` and `Secure` over HTTPS; forms use anti-forgery tokens.
+- Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, HSTS.
+- Every change to the books is written to the office's audit log.
+- An office administrator can export all the office's data and close the office, which deletes everything.
+
+## Not done yet
+
+- E-mail: there is no e-mail confirmation of sign-ups and no "forgot password" link. An office administrator resets
+  a colleague's password on *Офис и потребители*. If the administrator forgets their own password, the server
+  operator has to help. Adding this needs an SMTP account (for example from the hosting provider, Brevo or Amazon SES).
+- Two-factor sign-in.

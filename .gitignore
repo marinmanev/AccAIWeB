@@ -9,3 +9,5 @@ publish/
 TestResults/
 keys/
 accai-web.db*
+
+.env

@@ -1,0 +1,45 @@
+# AccAI Web with its PostgreSQL database. See docs/DEPLOY.md.
+#   cp .env.example .env   (then fill it in)
+#   docker compose up -d
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: accai
+      POSTGRES_USER: accai
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U accai -d accai"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  web:
+    build: .
+    image: accai-web
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      ConnectionStrings__AccAI: Host=db;Database=accai;Username=accai;Password=${POSTGRES_PASSWORD}
+      Assistant__ApiKey: ${ANTHROPIC_API_KEY:-}
+      Assistant__DailyMessagesPerOffice: ${ASSISTANT_DAILY_MESSAGES:-30}
+      SignUp__Enabled: ${SIGNUP_ENABLED:-true}
+      Legal__Operator: ${LEGAL_OPERATOR:-}
+      Legal__Email: ${LEGAL_EMAIL:-}
+      Legal__Address: ${LEGAL_ADDRESS:-}
+      Legal__Hosting: ${LEGAL_HOSTING:-}
+    volumes:
+      - keys:/data/keys
+      - nap:/data/nap
+    # Only the reverse proxy on this machine may reach the app (it trusts X-Forwarded-For from its caller).
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  db:
+  keys:
+  nap:
