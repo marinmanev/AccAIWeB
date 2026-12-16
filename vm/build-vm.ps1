@@ -6,7 +6,10 @@ param(
     [int]$DiskGB = 20,
     [int]$MemoryMB = 2048,
     [int]$Cpus = 2,
-    [string]$Distro = "Ubuntu"
+    [string]$Distro = "Ubuntu",
+    # For sharing (a GitHub release): no password is baked in. Each VM makes its own on first start and shows it
+    # on its console; it must be changed at the first login.
+    [switch]$Release
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path $PSScriptRoot -Parent
@@ -45,12 +48,21 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
 
 Write-Host "4/5 Seed CD (cloud-init settings, the app, the admin password)"
 New-Item -ItemType Directory -Force "$stage\seed" | Out-Null
-$password = (wsl -d $Distro -- bash -c "tr -dc 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789' </dev/urandom | head -c 16").Trim()
-if ($password.Length -ne 16) { throw "Could not make a password" }
-# Hash inside bash: a PowerShell pipe would add a carriage return to the password.
-$hash = (wsl -d $Distro -- bash -c "printf '%s' '$password' | openssl passwd -6 -stdin").Trim()
-if (-not $hash.StartsWith('$6$')) { throw "Could not hash the password" }
-$userData = (Get-Content "$PSScriptRoot\user-data.yaml" -Raw).Replace("__PASSWORD_HASH__", $hash)
+$userData = Get-Content "$PSScriptRoot\user-data.yaml" -Raw
+if ($Release) {
+    $firstBoot = @'
+  - [sh, -c, "pw=$(tr -dc 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789' </dev/urandom | head -c 12); echo \"admin:$pw\" | chpasswd; chage -d 0 admin; printf '  First login:  admin  /  %s   (you then choose your own password)\\n\\n' \"$pw\" >> /etc/issue"]
+'@
+    $firstBoot += "`n"
+    $userData = $userData.Replace("__PASSWORD_HASH__", "*").Replace("  # __RELEASE_RUNCMD__`n", $firstBoot).Replace("  # __RELEASE_RUNCMD__`r`n", $firstBoot)
+} else {
+    $password = (wsl -d $Distro -- bash -c "tr -dc 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789' </dev/urandom | head -c 16").Trim()
+    if ($password.Length -ne 16) { throw "Could not make a password" }
+    # Hash inside bash: a PowerShell pipe would add a carriage return to the password.
+    $hash = (wsl -d $Distro -- bash -c "printf '%s' '$password' | openssl passwd -6 -stdin").Trim()
+    if (-not $hash.StartsWith('$6$')) { throw "Could not hash the password" }
+    $userData = $userData.Replace("__PASSWORD_HASH__", $hash)
+}
 [IO.File]::WriteAllText("$stage\seed\user-data", ($userData -replace "`r`n", "`n"))
 [IO.File]::WriteAllText("$stage\seed\meta-data", "instance-id: accai-$([guid]::NewGuid().ToString('N').Substring(0,8))`nlocal-hostname: accai`n")
 $s = ConvertTo-WslPath $stage
@@ -90,17 +102,34 @@ sound.present = "FALSE"
 tools.syncTime = "TRUE"
 "@ | Set-Content "$Out\AccAI-Web.vmx" -Encoding ascii
 
-@"
+if ($Release) {
+    @"
+AccAI Web virtual machine (VMware Workstation / Player)
+
+1. Unzip this folder and open AccAI-Web.vmx in VMware.
+2. Press Play. The first start needs internet and takes about 2 minutes:
+   it installs PostgreSQL, Caddy and AccAI Web.
+3. The VM's screen then shows the address to open (http://<ip>/ or http://accai.local/)
+   and a one-time password for the "admin" user. At the first login you choose your own.
+4. Open the address in your browser and register the first office at /account/signup.
+
+Backups: every night at 02:30 in /var/backups/accai inside the VM, kept 30 days.
+More: https://github.com/marinmanev/AccAIWeB/blob/main/vm/README.md
+"@ | Set-Content "$Out\README.txt" -Encoding utf8
+} else {
+    @"
 AccAI Web VM - keep this file private.
 
 Console / SSH login:  admin
 Password:            $password
 (change it after the first login with: passwd)
 "@ | Set-Content "$Out\LOGIN.txt" -Encoding utf8
+}
 
 Remove-Item -Recurse -Force $stage
 Write-Host ""
 Write-Host "Done: $Out\AccAI-Web.vmx"
-Write-Host "Login: admin / $password   (also in $Out\LOGIN.txt)"
+if ($Release) { Write-Host "Release build: no password inside. The VM shows a one-time password on its console at first start." }
+else { Write-Host "Login: admin / $password   (also in $Out\LOGIN.txt)" }
 Write-Host "Start it:  & 'C:\Program Files\VMware\VMware Workstation\vmrun.exe' -T ws start '$Out\AccAI-Web.vmx'"
-Write-Host "The first start installs PostgreSQL and the app (about 3 minutes, needs internet); the console then shows the address."
+Write-Host "The first start installs PostgreSQL and the app (about 2 minutes, needs internet); the console then shows the address."

@@ -128,6 +128,8 @@ write_files:
       Sign in here as "admin".  Backups: /var/backups/accai
 
 runcmd:
+  # If the network was not ready for "packages" above, keep trying here (about 5 minutes).
+  - [sh, -c, "for i in $(seq 1 30); do apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o Dpkg::Options::=--force-confold postgresql caddy open-vm-tools avahi-daemon libicu76 fontconfig fonts-dejavu-core unattended-upgrades && break; sleep 10; done"]
   - [sh, -c, "id accai || useradd --system --home-dir /var/lib/accai --shell /usr/sbin/nologin accai"]
   - mkdir -p /opt/accai /var/lib/accai/keys /var/lib/accai/nap /mnt/seed
   - mount -o ro LABEL=cidata /mnt/seed
@@ -141,4 +143,5 @@ runcmd:
   - systemctl daemon-reload
   - systemctl enable --now accai-web.service accai-backup.timer
   - systemctl restart caddy
+  # __RELEASE_RUNCMD__
   - systemctl restart getty@tty1
