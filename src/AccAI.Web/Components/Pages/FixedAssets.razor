@@ -40,6 +40,14 @@
             <label>Остатъчна стойност<input type="number" step="0.01" @bind="_form.SalvageValue" /></label>
             <label>Полезен живот (месеци)<input type="number" @bind="_form.UsefulLifeMonths" /></label>
             <label>Данъчна категория (чл. 55 ЗКПО)<select @bind="_form.TaxCategory">@foreach (var c in Enum.GetValues<TaxCategory>()) { <option value="@c">@c</option> }</select></label>
+            @if (_form.TaxCategory == TaxCategory.V)
+            {
+                <label><input type="checkbox" @bind="_form.IsElectricVehicle" /> Електрически автомобил</label>
+                @if (_form.IsElectricVehicle)
+                {
+                    <p class="muted small">За автомобил, придобит от 01.01.2026 г., максималната данъчна норма е 50% годишно (чл. 55, ал. 8 ЗКПО).</p>
+                }
+            }
             <label>Данъчна норма % (по избор)<input type="number" step="0.01" @bind="_form.TaxRateOverride" /></label>
             <details>
                 <summary>Начални салда (при прехвърляне)</summary>
@@ -91,7 +99,8 @@
     {
         Id = a.Id, CompanyId = a.CompanyId, Code = a.Code, Name = a.Name, AssetAccountId = a.AssetAccountId, AccumulatedAccountId = a.AccumulatedAccountId,
         ExpenseAccountId = a.ExpenseAccountId, AcquisitionDate = a.AcquisitionDate, InUseDate = a.InUseDate, Cost = a.Cost, SalvageValue = a.SalvageValue,
-        UsefulLifeMonths = a.UsefulLifeMonths, TaxCategory = a.TaxCategory, TaxRateOverride = a.TaxRateOverride, OpeningAccumulated = a.OpeningAccumulated,
+        UsefulLifeMonths = a.UsefulLifeMonths, TaxCategory = a.TaxCategory, IsElectricVehicle = a.IsElectricVehicle,
+        TaxRateOverride = a.TaxRateOverride, OpeningAccumulated = a.OpeningAccumulated,
         OpeningTaxAccumulated = a.OpeningTaxAccumulated, OpeningDate = a.OpeningDate, DisposedDate = a.DisposedDate, DisposalEntryId = a.DisposalEntryId,
     };
 
