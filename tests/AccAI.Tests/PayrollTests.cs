@@ -77,6 +77,50 @@ public class PayrollTests
     }
 
     [Fact]
+    public async Task SickLeaveContinuationAcrossMonthDoesNotRestartEmployerPaidDays()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new PayrollService(t.Db, t.Ledger);
+        var employee = Emp();
+        employee.CompanyId = t.Company.Id;
+        await svc.SaveEmployeeAsync(employee);
+        t.Db.Absences.AddRange(
+            new Absence { EmployeeId = employee.Id, Type = AbsenceType.SickLeave, From = new DateOnly(2026, 2, 26), To = new DateOnly(2026, 2, 27) },
+            new Absence { EmployeeId = employee.Id, Type = AbsenceType.SickLeave, From = new DateOnly(2026, 2, 28), To = new DateOnly(2026, 3, 3) });
+        await t.Db.SaveChangesAsync();
+
+        var run = await svc.CalculateAsync(t.Company.Id, 2026, 3);
+        var slip = Assert.Single(run.Payslips);
+        Assert.Equal(0, slip.SickDaysEmployer);
+        Assert.Equal(2, slip.SickDaysNoi);
+    }
+
+    [Fact]
+    public async Task PaidLeaveUsesLastPostedPriorMonthWithTenWorkedDaysAndCoefficient()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new PayrollService(t.Db, t.Ledger);
+        var employee = Emp();
+        employee.CompanyId = t.Company.Id;
+        await svc.SaveEmployeeAsync(employee);
+        var march = await svc.CalculateAsync(t.Company.Id, 2026, 3);
+        await svc.PostAsync(march.Id);
+
+        employee.BaseSalary = 2400m;
+        await svc.SaveEmployeeAsync(employee);
+        t.Db.Absences.Add(new Absence
+        {
+            EmployeeId = employee.Id, Type = AbsenceType.PaidLeave,
+            From = new DateOnly(2026, 4, 1), To = new DateOnly(2026, 4, 1),
+        });
+        await t.Db.SaveChangesAsync();
+
+        var april = await svc.CalculateAsync(t.Company.Id, 2026, 4);
+        var slip = Assert.Single(april.Payslips);
+        Assert.Equal(103.60m, slip.LeavePay); // March gross daily basis × 21/20 workday coefficient.
+    }
+
+    [Fact]
     public void PaidLeaveUsesHistoricalDailyBaseWhenSupplied()
     {
         var leaveDays = new[] { new DateOnly(2026, 3, 16), new DateOnly(2026, 3, 17) };
@@ -272,6 +316,7 @@ public class PayrollTests
         Assert.Contains(d1.Errors, x => x.Contains("осигурен на друго основание"));
         await Assert.ThrowsAsync<ValidationFailedException>(() => svc.D6Async(t.Company.Id, 2026, 3));
         await Assert.ThrowsAsync<ValidationFailedException>(() => svc.D1FileAsync(t.Company.Id, 2026, 3));
+        await Assert.ThrowsAsync<ValidationFailedException>(() => svc.PostAsync(run.Id));
     }
 
     [Fact]
