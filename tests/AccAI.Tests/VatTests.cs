@@ -34,6 +34,38 @@ public class VatTests
     }
 
     [Fact]
+    public void VatReturnTotalTaxBaseMatchesSalesLedgerCell02_10Formula()
+    {
+        var sales = new List<SalesLedgerRow>
+        {
+            new()
+            {
+                Base20 = 10m,
+                BaseIntraEuAcq = 2m,
+                BaseArt82 = 3m,
+                Base9 = 4m,
+                BaseExport = 5m,
+                BaseIntraEuSupply = 6m,
+                BaseArt140 = 7m,
+                BaseEuServices = 8m,
+                BaseDistance = 9m,
+                BaseExempt = 10m,
+                BaseTriangular = 11m,
+            },
+        };
+
+        var figures = VatReturnCalculator.Calculate(sales, Array.Empty<PurchaseLedgerRow>());
+
+        // Cell 02-10 = cells 11 + 12 + 13 + 14 + 15 + 16 + 26.
+        // Cells 17, 18, 19 and triangular cell 25 are separate and must not inflate total base.
+        Assert.Equal(37m, sales[0].TotalBase);
+        Assert.Equal(37m, figures.F01);
+        Assert.Equal(8m, figures.F17);
+        Assert.Equal(9m, figures.F18);
+        Assert.Equal(10m, figures.F19);
+    }
+
+    [Fact]
     public async Task IntraEuSupplyGoesToVies()
     {
         await using var t = await TestDb.CreateAsync();
