@@ -121,6 +121,10 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
         b.Entity<JournalLine>().HasOne(l => l.Contact).WithMany().HasForeignKey(l => l.ContactId).OnDelete(DeleteBehavior.Restrict);
 
         b.Entity<Document>().HasIndex(d => new { d.CompanyId, d.Direction, d.Type, d.Number });
+        b.Entity<Document>().HasIndex(d => new { d.CompanyId, d.Number })
+            .HasDatabaseName("IX_Documents_CompanyId_Number_Sales")
+            .IsUnique()
+            .HasFilter("\"Direction\" = 0 AND \"Type\" <> 3 AND \"Number\" <> '');
         b.Entity<Document>().HasIndex(d => new { d.CompanyId, d.TaxEventDate });
         b.Entity<Document>().Ignore(d => d.Sign);
         b.Entity<Document>().HasOne(d => d.Contact).WithMany().HasForeignKey(d => d.ContactId).OnDelete(DeleteBehavior.Restrict);
