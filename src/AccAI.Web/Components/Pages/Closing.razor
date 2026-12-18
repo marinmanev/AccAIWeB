@@ -44,12 +44,14 @@
     }
     <div class="table-wrap">
         <table class="grid">
-            <thead><tr><th>Година</th><th class="num">Първоначална сума</th><th class="num">Използвана</th><th class="num">Остатък</th><th>Източник</th><th></th></tr></thead>
+            <thead><tr><th>Година</th><th>Допустима до</th><th>За @_year</th><th class="num">Първоначална сума</th><th class="num">Използвана</th><th class="num">Остатък</th><th>Източник</th><th></th></tr></thead>
             <tbody>
                 @foreach (var loss in _losses)
                 {
                     <tr>
                         <td>@loss.OriginYear</td>
+                        <td>@loss.LastEligibleYear г.</td>
+                        <td>@(loss.EligibleForSelectedYear ? "Да" : "Не")</td>
                         <td class="num">@Money(loss.OriginalAmount)</td>
                         <td class="num">@Money(loss.UsedAmount)</td>
                         <td class="num">@Money(loss.RemainingAmount)</td>
@@ -96,7 +98,7 @@
         var (c, y) = (S.CompanyId, _year);
         (_balance, _income) = await S.Run(s => s.Closing.StatementsAsync(c, y));
         _fy = await S.Run(s => s.Db.FiscalYears.AsNoTracking().SingleOrDefaultAsync(f => f.CompanyId == c && f.Year == y));
-        _losses = await S.Run(s => s.Closing.TaxLossesAsync(c));
+        _losses = await S.Run(s => s.Closing.TaxLossesAsync(c, y));
         var assets = _balance.Single(l => l.Key == "A.T").Current;
         var liabilities = _balance.Single(l => l.Key == "P.T").Current;
         _status = _fy is null ? $"Няма финансова {y} година." :
