@@ -607,6 +607,9 @@ namespace AccAI.Data.Migrations
                     b.Property<int>("TaxCategory")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("IsElectricVehicle")
+                        .HasColumnType("INTEGER");
+
                     b.Property<decimal?>("TaxRateOverride")
                         .HasColumnType("TEXT");
 
