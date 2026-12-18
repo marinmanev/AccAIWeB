@@ -39,8 +39,8 @@ namespace AccAI.Data.Postgres.Migrations
                     b.Property<string>("Note")
                         .HasColumnType("text");
 
-                    b.Property<int?>("SicknessInsuranceServiceMonthsAtStart")
-                        .HasColumnType("integer");
+                    b.Property<decimal?>("SicknessInsuranceServiceMonthsAtStart")
+                        .HasColumnType("numeric");
 
                     b.Property<int>("SickLeaveReason")
                         .HasColumnType("integer");
