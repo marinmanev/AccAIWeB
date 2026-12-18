@@ -342,7 +342,7 @@ public class ClosingTests
 
         var expense = Assert.Single(await svc.ResearchDevelopmentExpensesAsync(t.Company.Id, 2026));
         var error = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.DeleteResearchDevelopmentExpenseAsync(t.Company.Id, expense.Id));
-        Assert.Contains(error.Errors, x => x.Contains("годината е приключена"));
+        Assert.Contains(error.Errors, x => x.Contains("Финансовата година е приключена"));
     }
 
     [Fact]
