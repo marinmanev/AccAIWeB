@@ -89,7 +89,7 @@ else if (_tab == 2)
                 @if (_sickLeaveReason == SickLeaveReason.GeneralIllness)
                 {
                     <label>Осигурителен стаж към началото (месеци)
-                        <input type="number" min="0" max="600" @bind="_sicknessInsuranceMonthsAtStart" />
+                        <input type="number" min="0" max="600" step="0.01" @bind="_sicknessInsuranceMonthsAtStart" />
                     </label>
                     <span class="muted small">Въведете потвърдените месеци осигурителен стаж за общо заболяване и майчинство от справката в НОИ. Общият трудов стаж не е равнозначен.</span>
                 }
@@ -196,7 +196,7 @@ else
     private int _absEmployee;
     private AbsenceType _absType = AbsenceType.PaidLeave;
     private SickLeaveReason _sickLeaveReason = SickLeaveReason.GeneralIllness;
-    private int? _sicknessInsuranceMonthsAtStart;
+    private decimal? _sicknessInsuranceMonthsAtStart;
     private DateOnly _absFrom = DateOnly.FromDateTime(DateTime.Today), _absTo = DateOnly.FromDateTime(DateTime.Today);
 
     public static string AbsenceText(AbsenceType t) => t switch
