@@ -38,6 +38,19 @@ public sealed record VatTurnoverOverview(
     public bool PossibleThresholdExceeded => PotentialExceedDate is not null;
     public decimal RemainingToThreshold => Math.Max(NationalThreshold - IncludedTurnover, 0m);
     public decimal ConfirmedExcess => Math.Max(IncludedTurnover - NationalThreshold, 0m);
+
+    /// <summary>Legal basis of the threshold used for this year.</summary>
+    public NormativeRule ThresholdRule => VatRegistrationRules.NationalThreshold(Year);
+
+    /// <summary>
+    /// Previous calendar year, when a threshold is configured for it. The national threshold is
+    /// checked for the current and the previous calendar year (art. 96 / art. 168d ZDDS from 2026).
+    /// Null when the previous year is outside the configured range (for 2026: 2025 used the old
+    /// 12-month rule, which this calculator does not model).
+    /// </summary>
+    public VatTurnoverOverview? PreviousYear { get; init; }
+
+    public bool PreviousYearThresholdExceeded => PreviousYear?.ConfirmedThresholdExceeded == true;
 }
 
 /// <summary>
@@ -47,21 +60,11 @@ public sealed record VatTurnoverOverview(
 /// </summary>
 public static class VatTurnoverCalculator
 {
-    public const decimal NationalThreshold2026 = 51130m;
-
     /// <summary>
-    /// National annual turnover thresholds under the amendment promulgated in State Gazette
-    /// No. 110 of 8 December 2026. Years beyond 2029 require an updated statutory value.
+    /// National annual turnover threshold for the year. The amount, article and source are kept in
+    /// <see cref="VatRegistrationRules.NationalThreshold"/>. Years outside 2026–2029 throw.
     /// </summary>
-    public static decimal ThresholdForYear(int year) => year switch
-    {
-        2026 => NationalThreshold2026,
-        2027 => 60000m,
-        2028 => 70000m,
-        2029 => 75000m,
-        _ => throw new ArgumentOutOfRangeException(nameof(year),
-            "The annual VAT threshold is configured only for 2026–2029; update it against the current ZDDS before using another year."),
-    };
+    public static decimal ThresholdForYear(int year) => VatRegistrationRules.NationalThreshold(year).Amount!.Value;
 
     public static (VatTurnoverDecision Decision, string Reason) Classify(Document document)
     {

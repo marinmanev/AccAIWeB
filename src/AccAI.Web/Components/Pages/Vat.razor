@@ -32,6 +32,21 @@
     <section class="card" style="margin-top:16px">
         <h2>Годишен оборот за задължителна регистрация по ДДС · @_year г.</h2>
         <p class="muted small">Национален праг: @Money(t.NationalThreshold). Изчислението е по чл. 168в ЗДДС и не променя автоматично регистрационния статус на фирмата.</p>
+        <p class="muted small">Основание: @t.ThresholdRule.Article · @t.ThresholdRule.Source · проверено на @Date(t.ThresholdRule.LastVerified)@(t.ThresholdRule.OpenQuestion is { } q ? $" · Отворен въпрос: {q}" : "")</p>
+        @if (t.PreviousYear is { } prev)
+        {
+            @if (t.PreviousYearThresholdExceeded && S.Company?.IsVatRegistered != true)
+            {
+                <p class="notice warn">
+                    Оборотът за @prev.Year г. (@Money(prev.IncludedTurnover)) е над прага за тази година (@Money(prev.NationalThreshold)), превишен на @Date(prev.ConfirmedExceedDate!.Value).
+                    Прагът се проверява за текущата и за предходната календарна година, а фирмата не е отбелязана като регистрирана. Проверете дали задължението за регистрация не е възникнало още тогава.
+                </p>
+            }
+            else
+            {
+                <p class="muted small">Предходна година @prev.Year: потвърден оборот @Money(prev.IncludedTurnover) при праг @Money(prev.NationalThreshold).</p>
+            }
+        }
         <div class="grid" style="grid-template-columns: repeat(auto-fit,minmax(180px,1fr)); gap:12px">
             <div>
                 <span class="muted small">Потвърден включен оборот</span>
@@ -154,6 +169,26 @@
     </section>
 }
 
+<section class="card" style="margin-top:16px">
+    <h2>Регистрация по чл. 97г ЗДДС (нова сграда или урегулиран имот)</h2>
+    <p class="muted small">
+        Отделен вид задължителна регистрация, независим от оборота и от националния праг. В сила от @Date(VatRegistrationRules.Article97g.EffectiveFrom).
+        Основание: @VatRegistrationRules.Article97g.Source. @VatRegistrationRules.Article97g.OpenQuestion
+    </p>
+    <label>Дата на възникване на данъка за доставката
+        <input type="date" @bind="_art97gDate" />
+    </label>
+    <button disabled="@Busy" @onclick="CheckArticle97g">Провери срока</button>
+    @if (_art97gMessage != null)
+    {
+        <p class="@(_art97gWarn ? "notice warn" : "muted")">@_art97gMessage</p>
+    }
+    <p class="muted small">
+        Режим за малки предприятия в ЕС: праг на годишния оборот в Съюза @Money(VatRegistrationRules.UnionTurnoverLimit.Amount!.Value) (@VatRegistrationRules.UnionTurnoverLimit.Article).
+        @VatRegistrationRules.UnionTurnoverLimit.OpenQuestion
+    </p>
+</section>
+
 @if (_data != null)
 {
     var f = _data.Figures;
@@ -221,6 +256,22 @@
     private VatTurnoverOverview? _turnover;
     private string? _turnoverNotice;
     private DateOnly _turnoverDate = DateOnly.FromDateTime(DateTime.Today);
+    private DateOnly? _art97gDate;
+    private string? _art97gMessage;
+    private bool _art97gWarn;
+
+    private void CheckArticle97g()
+    {
+        _art97gWarn = true;
+        if (_art97gDate is not { } date) { _art97gMessage = "Въведете датата на възникване на данъка."; return; }
+        try
+        {
+            var check = VatRegistrationRules.CheckArticle97g(date, S.Company?.IsVatRegistered == true, DateOnly.FromDateTime(DateTime.Today));
+            _art97gMessage = check.Message;
+            _art97gWarn = check.State != Article97gState.AlreadyRegistered;
+        }
+        catch (ArgumentOutOfRangeException ex) { _art97gMessage = ex.Message.Split(" (Parameter")[0]; }
+    }
     private decimal _turnoverAmount;
     private string _turnoverDescription = "", _turnoverLegalBasis = "", _turnoverEvidence = "";
     private VatTurnoverManualDecision _turnoverDecision = VatTurnoverManualDecision.RequiresReview;

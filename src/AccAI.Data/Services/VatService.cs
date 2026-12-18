@@ -45,6 +45,14 @@ public class VatService(AccAIDbContext db)
                 "Калкулаторът на годишния праг е наличен за 2026–2029 г. Проверете отделно преходния режим за 2025 г. и актуализирайте прага за следващи години."
             });
         }
+        var current = await TurnoverForYearAsync(companyId, year);
+        try { _ = VatTurnoverCalculator.ThresholdForYear(year - 1); }
+        catch (ArgumentOutOfRangeException) { return current; }
+        return current with { PreviousYear = await TurnoverForYearAsync(companyId, year - 1) };
+    }
+
+    private async Task<VatTurnoverOverview> TurnoverForYearAsync(int companyId, int year)
+    {
         var start = new DateOnly(year, 1, 1);
         var end = new DateOnly(year, 12, 31);
         var documents = await db.Documents.AsNoTracking().Include(d => d.Lines)
