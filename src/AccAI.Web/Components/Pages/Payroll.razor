@@ -59,7 +59,7 @@ else if (_tab == 1)
     }
     <div class="table-wrap">
         <table class="grid">
-            <thead><tr><th>Име</th><th>ЕГН</th><th>Длъжност</th><th>От</th><th>До</th><th class="num">Заплата</th></tr></thead>
+            <thead><tr><th>Име</th><th>ЕГН</th><th>Длъжност</th><th>От</th><th>До</th><th class="num">Заплата при 8 ч.</th></tr></thead>
             <tbody>
                 @foreach (var e in _employees)
                 {
@@ -148,7 +148,7 @@ else
                 <span></span>
                 <label>Длъжност<input @bind="_employee.Position" /></label>
                 <label>Код по НКПД<input @bind="_employee.NkpdCode" maxlength="8" /></label>
-                <label>Основна заплата (бруто)<input type="number" step="0.01" @bind="_employee.BaseSalary" /></label>
+                <label>Основна заплата за 8 ч. (бруто)<input type="number" step="0.01" @bind="_employee.BaseSalary" /></label>
                 <label>Дата на постъпване<input type="date" @bind="_employee.StartDate" /></label>
                 <label>Дата на прекратяване<input type="date" @bind="_employee.EndDate" /></label>
                 <label>Часове на ден<input type="number" min="1" max="8" @bind="_employee.HoursPerDay" /></label>
