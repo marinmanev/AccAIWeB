@@ -38,16 +38,74 @@ public class PayrollTests
     }
 
     [Fact]
-    public void SickLeaveFirstThreeDaysPaidByEmployerWithoutContributions()
+    public void SickLeavePaysFirstTwoWorkingDaysByEmployerWithoutContributions()
     {
         var sick = new Absence { Type = AbsenceType.SickLeave, From = new DateOnly(2026, 3, 9), To = new DateOnly(2026, 3, 13) };
         var leave = new Absence { Type = AbsenceType.PaidLeave, From = new DateOnly(2026, 3, 16), To = new DateOnly(2026, 3, 17) };
         var p = PayrollCalculator.Calculate(Emp(), Company(), 2026, 3, new[] { sick, leave });
-        Assert.Equal((14, 3, 2, 2), (p.DaysWorked, p.SickDaysEmployer, p.SickDaysNoi, p.PaidLeaveDays));
+        Assert.Equal((15, 2, 3, 2), (p.DaysWorked, p.SickDaysEmployer, p.SickDaysNoi, p.PaidLeaveDays));
         var daily = 2000m / 21 * 1.036m;
-        Assert.Equal(decimal.Round(daily * 3 * 0.7m, 2), p.SickPay);
+        Assert.Equal(decimal.Round(daily * 2 * 0.7m, 2), p.SickPay);
         Assert.Equal(decimal.Round(daily * 2, 2), p.LeavePay);
         Assert.Equal(p.Gross - p.SickPay, p.InsurableIncome);
+    }
+
+    [Fact]
+    public void AdjacentSickLeaveCertificatesAreOneContinuousEpisode()
+    {
+        var records = new[]
+        {
+            new Absence { Type = AbsenceType.SickLeave, From = new DateOnly(2026, 3, 9), To = new DateOnly(2026, 3, 10) },
+            new Absence { Type = AbsenceType.SickLeave, From = new DateOnly(2026, 3, 11), To = new DateOnly(2026, 3, 13) },
+        };
+        var p = PayrollCalculator.Calculate(Emp(), Company(), 2026, 3, records);
+        Assert.Equal(2, p.SickDaysEmployer);
+        Assert.Equal(3, p.SickDaysNoi);
+    }
+
+    [Fact]
+    public void AGapBetweenSickEpisodesRestartsEmployerPaidDays()
+    {
+        var records = new[]
+        {
+            new Absence { Type = AbsenceType.SickLeave, From = new DateOnly(2026, 3, 9), To = new DateOnly(2026, 3, 10) },
+            new Absence { Type = AbsenceType.SickLeave, From = new DateOnly(2026, 3, 12), To = new DateOnly(2026, 3, 13) },
+        };
+        var p = PayrollCalculator.Calculate(Emp(), Company(), 2026, 3, records);
+        Assert.Equal(4, p.SickDaysEmployer);
+        Assert.Equal(0, p.SickDaysNoi);
+    }
+
+    [Fact]
+    public void PaidLeaveUsesHistoricalDailyBaseWhenSupplied()
+    {
+        var leaveDays = new[] { new DateOnly(2026, 3, 16), new DateOnly(2026, 3, 17) };
+        var absences = new[] { new Absence { Type = AbsenceType.PaidLeave, From = leaveDays[0], To = leaveDays[1] } };
+        var bases = leaveDays.ToDictionary(d => d, _ => 123.45m);
+        var p = PayrollCalculator.Calculate(Emp(), Company(), 2026, 3, absences, paidLeaveDailyBases: bases);
+        Assert.Equal(246.90m, p.LeavePay);
+    }
+
+    [Fact]
+    public void PartTimeSalaryIsProratedByContractHours()
+    {
+        var employee = Emp();
+        employee.HoursPerDay = 4;
+        var p = PayrollCalculator.Calculate(employee, Company(), 2026, 3, Array.Empty<Absence>());
+        Assert.Equal(1000m, p.BasePay);
+        Assert.Equal(36m, p.ExperiencePay);
+        Assert.Equal(1036m, p.Gross);
+    }
+
+    [Fact]
+    public void MinimumInsurableIncomeFromAppendix1AIsAppliedInAugust2026()
+    {
+        var employee = Emp(salary: 400m);
+        employee.NkpdCode = "14111001"; // qualifying group 1
+        var company = Company();
+        company.ActivityCode = "5510"; // accommodation activity; group 1 floor in Appendix 1A
+        var p = PayrollCalculator.Calculate(employee, company, 2026, 8, Array.Empty<Absence>());
+        Assert.Equal(1100m, p.InsurableIncome);
     }
 
     [Fact]
@@ -169,6 +227,51 @@ public class PayrollTests
         var d6f = enc.GetString(d6, 0, d6.Length - 1).TrimEnd('\r', '\n').Split(',');
         Assert.Equal(59, d6f.Length);
         Assert.Contains("31/03/2026", d6f);
+    }
+
+    [Fact]
+    public async Task UnpaidLeaveIsSplitAfterThirtyWorkingDaysForD1()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new PayrollService(t.Db, t.Ledger);
+        var e = Emp();
+        e.CompanyId = t.Company.Id;
+        await svc.SaveEmployeeAsync(e);
+        t.Db.Absences.Add(new Absence
+        {
+            EmployeeId = e.Id, Type = AbsenceType.UnpaidLeave,
+            From = new DateOnly(2026, 1, 1), To = new DateOnly(2026, 2, 28),
+        });
+        await t.Db.SaveChangesAsync();
+
+        var split = await svc.UnpaidLeaveDaysForMonthAsync(e.Id, 2026, 2);
+        var january = WorkCalendar.WorkingDays(2026, 1).Count;
+        var february = WorkCalendar.WorkingDays(2026, 2).Count;
+        Assert.Equal(Math.Min(february, Math.Max(0, 30 - january)), split.Counted);
+        Assert.Equal(february - split.Counted, split.NotCounted);
+    }
+
+    [Fact]
+    public async Task D1AndD6AreBlockedWhenUnpaidLeaveHealthBasisIsUnknown()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new PayrollService(t.Db, t.Ledger);
+        var e = Emp();
+        e.CompanyId = t.Company.Id;
+        e.NkpdCode = "24112001";
+        await svc.SaveEmployeeAsync(e);
+        await svc.CalculateAsync(t.Company.Id, 2026, 3);
+        t.Db.Absences.Add(new Absence
+        {
+            EmployeeId = e.Id, Type = AbsenceType.UnpaidLeave,
+            From = new DateOnly(2026, 3, 16), To = new DateOnly(2026, 3, 16),
+        });
+        await t.Db.SaveChangesAsync();
+
+        var d1 = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.D1Async(t.Company.Id, 2026, 3));
+        Assert.Contains(d1.Errors, x => x.Contains("осигурен на друго основание"));
+        await Assert.ThrowsAsync<ValidationFailedException>(() => svc.D6Async(t.Company.Id, 2026, 3));
+        await Assert.ThrowsAsync<ValidationFailedException>(() => svc.D1FileAsync(t.Company.Id, 2026, 3));
     }
 
     [Fact]
