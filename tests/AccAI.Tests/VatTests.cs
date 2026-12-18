@@ -31,7 +31,38 @@ public class VatTests
         var f = data.Figures;
         Assert.Equal((150m, 24.5m, 8m, 16.5m, 0m), (f.F01, f.F20, f.F40, f.F50, f.F60));
         Assert.Equal(16.5m, f.F71);
+    
+
+    [Fact]
+    public void Partial_credit_coefficient_must_be_between_zero_and_one()
+    {
+        var sales = Array.Empty<SalesLedgerRow>();
+        var purchases = Array.Empty<PurchaseLedgerRow>();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            VatReturnCalculator.Calculate(sales, purchases, coefficient: -0.01m));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            VatReturnCalculator.Calculate(sales, purchases, coefficient: 1.01m));
+
+        // Both legal boundary values remain accepted.
+        Assert.Equal(0m, VatReturnCalculator.Calculate(sales, purchases, coefficient: 0m).Coefficient);
+        Assert.Equal(1m, VatReturnCalculator.Calculate(sales, purchases, coefficient: 1m).Coefficient);
     }
+
+    [Fact]
+    public async Task Invalid_partial_credit_coefficient_does_not_file_or_lock_a_vat_period()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var vat = new VatService(t.Db);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            vat.FileAsync(t.Company.Id, March, coefficient: 1.01m));
+
+        Assert.Empty(await t.Db.VatReturns.ToListAsync());
+        var fiscalYear = await t.Db.FiscalYears.SingleAsync(f => f.CompanyId == t.Company.Id);
+        Assert.Null(fiscalYear.LockedUntil);
+    }
+}
 
     [Fact]
     public async Task IntraEuSupplyGoesToVies()
