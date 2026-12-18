@@ -634,6 +634,9 @@ namespace AccAI.Data.Postgres.Migrations
                     b.Property<int>("TaxCategory")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("IsElectricVehicle")
+                        .HasColumnType("boolean");
+
                     b.Property<decimal?>("TaxRateOverride")
                         .HasColumnType("numeric");
 
