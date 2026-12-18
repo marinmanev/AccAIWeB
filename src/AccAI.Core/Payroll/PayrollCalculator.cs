@@ -67,7 +67,7 @@ public static class PayrollCalculator
         // activity/qualification minimum proportionally to hours and insured working days.
         var minimumMonthly = PayrollRates.MinimumInsurableIncome(company.ActivityCode, e.NkpdCode, monthEnd, e.Position);
         var minimumForMonth = minimumMonthly is null || workingDays.Count == 0 ? 0m :
-            minimumMonthly.Value * e.HoursPerDay / 8m * (p.DaysWorked + p.PaidLeaveDays) / workingDays.Count;
+            minimumMonthly.Value * e.HoursPerDay / 8m * (p.DaysWorked + p.PaidLeaveDays + p.SickDaysEmployer) / workingDays.Count;
         p.InsurableIncome = Math.Min(Math.Max(p.Gross, minimumForMonth), rates.MaxInsurableIncome);
         var old = BulgarianIds.BirthDateFromEgn(e.Egn) is { Year: < 1960 };
         var b = p.InsurableIncome;
