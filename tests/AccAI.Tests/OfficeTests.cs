@@ -243,6 +243,10 @@ public class OfficeTests
         await using var check = t.NewContext();
         Assert.Equal("boris@example.com", (await check.AuditLog.SingleAsync(x => x.Id == foreignAudit.Id)).UserName);
         Assert.Equal(b.Id, (await check.AuditLog.SingleAsync(x => x.Id == foreignAudit.Id)).OfficeId);
+
+        await using var scopedReadA = t.NewContext(new OfficeUser("ana@example.com", a.Id));
+        Assert.False(await scopedReadA.AuditLog.AnyAsync(x => x.Id == foreignAudit.Id));
+        Assert.True(await scopedReadA.AuditLog.AnyAsync(x => x.Id == ownAudit.Id));
     }
 
 }
