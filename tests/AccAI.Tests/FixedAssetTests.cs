@@ -90,6 +90,34 @@ public class FixedAssetTests
     }
 
     [Fact]
+    public async Task ElectricVehicleFlagIsOnlyAllowedForCategoryV()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new FixedAssetService(t.Db, t.Ledger);
+        var asset = Laptop(t.Company.Id, (await t.Acc("204")).Id);
+        asset.IsElectricVehicle = true;
+        asset.TaxCategory = TaxCategory.IV;
+
+        var error = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.SaveAsync(asset));
+        Assert.Contains(error.Errors, x => x.Contains("само за актив от данъчна категория V"));
+    }
+
+    [Fact]
+    public async Task TaxRateOverrideAboveLegalMaximumIsRejected()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new FixedAssetService(t.Db, t.Ledger);
+        var asset = Laptop(t.Company.Id, (await t.Acc("204")).Id);
+        asset.TaxCategory = TaxCategory.V;
+        asset.IsElectricVehicle = true;
+        asset.AcquisitionDate = new DateOnly(2026, 1, 1);
+        asset.TaxRateOverride = 51m;
+
+        var error = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.SaveAsync(asset));
+        Assert.Contains(error.Errors, x => x.Contains("законовия максимум 50%"));
+    }
+
+    [Fact]
     public async Task MonthlyRunPostsOnceAndDisposalClearsTheAsset()
     {
         await using var t = await TestDb.CreateAsync();
