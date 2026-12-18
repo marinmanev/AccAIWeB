@@ -395,6 +395,12 @@ namespace AccAI.Data.Postgres.Migrations
                     b.Property<int>("VatTreatment")
                         .HasColumnType("integer");
 
+                    b.Property<string>("VatTurnoverNote")
+                        .HasColumnType("text");
+
+                    b.Property<int>("VatTurnoverOverride")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("WarehouseId")
                         .HasColumnType("integer");
 
@@ -1222,6 +1228,43 @@ namespace AccAI.Data.Postgres.Migrations
                     b.HasIndex("CompanyId", "Year");
 
                     b.ToTable("TaxResearchDevelopmentExpenses");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.VatTurnoverAdjustment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("EvidenceReference")
+                        .HasColumnType("text");
+
+                    b.Property<string>("LegalBasis")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Decision")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "Date");
+
+                    b.ToTable("VatTurnoverAdjustments");
                 });
 
             modelBuilder.Entity("AccAI.Core.Entities.User", b =>
