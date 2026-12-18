@@ -15,6 +15,18 @@ public enum PaymentMethod { BankTransfer, Cash, Card, Offset }
 public enum DocumentStatus { Draft, Posted, Cancelled }
 
 /// <summary>
+/// Optional manual classification for the annual turnover under ЗДДС art. 168в.
+/// Automatic uses the safe default from VatTreatment; ambiguous cases require review.
+/// </summary>
+public enum VatTurnoverOverride
+{
+    Automatic = 0,
+    Include = 1,
+    Exclude = 2,
+    RequiresReview = 3,
+}
+
+/// <summary>
 /// How a document is treated for VAT. It decides the column of the VAT ledgers (дневници по ЗДДС)
 /// and, for reverse charge purchases, that AccAI self-assesses the VAT.
 /// </summary>
@@ -79,6 +91,10 @@ public class Document
     /// <summary>Warehouse for lines with stocked items. Null uses the company's first warehouse.</summary>
     public int? WarehouseId { get; set; }
     public VatTreatment VatTreatment { get; set; } = VatTreatment.Standard;
+    /// <summary>Manual annual VAT-turnover treatment under art. 168в. Automatic is the default.</summary>
+    public VatTurnoverOverride VatTurnoverOverride { get; set; } = VatTurnoverOverride.Automatic;
+    /// <summary>Required explanation when the accountant manually includes or excludes a document.</summary>
+    public string? VatTurnoverNote { get; set; }
     /// <summary>Date the document was cancelled. A later VAT period gets an opposite-sign ledger row.</summary>
     public DateOnly? CancelledOn { get; set; }
 
