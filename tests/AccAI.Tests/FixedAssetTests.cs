@@ -26,6 +26,56 @@ public class FixedAssetTests
     }
 
     [Fact]
+    public void ElectricCategoryVCarAcquiredFrom2026CanUseUpTo50Percent()
+    {
+        var car = Laptop(1, 1);
+        car.TaxCategory = TaxCategory.V;
+        car.IsElectricVehicle = true;
+        car.AcquisitionDate = new DateOnly(2026, 1, 1);
+        car.Cost = 24000m;
+
+        Assert.Equal(50m, DepreciationCalculator.MaxTaxRate(car));
+        Assert.Equal(50m, DepreciationCalculator.TaxRate(car));
+        Assert.Equal(1000m, DepreciationCalculator.Plan(car)[0].Tax);
+    }
+
+    [Fact]
+    public void ElectricCarAcquiredBefore2026RemainsAt25PercentCeiling()
+    {
+        var car = Laptop(1, 1);
+        car.TaxCategory = TaxCategory.V;
+        car.IsElectricVehicle = true;
+        car.AcquisitionDate = new DateOnly(2025, 12, 31);
+
+        Assert.Equal(25m, DepreciationCalculator.MaxTaxRate(car));
+        Assert.Equal(25m, DepreciationCalculator.TaxRate(car));
+    }
+
+    [Fact]
+    public void NonElectricCategoryVCarRemainsAt25PercentCeiling()
+    {
+        var car = Laptop(1, 1);
+        car.TaxCategory = TaxCategory.V;
+        car.IsElectricVehicle = false;
+        car.AcquisitionDate = new DateOnly(2026, 1, 1);
+
+        Assert.Equal(25m, DepreciationCalculator.MaxTaxRate(car));
+        Assert.Equal(25m, DepreciationCalculator.TaxRate(car));
+    }
+
+    [Fact]
+    public void ElectricCarRateOverrideCannotExceed50Percent()
+    {
+        var car = Laptop(1, 1);
+        car.TaxCategory = TaxCategory.V;
+        car.IsElectricVehicle = true;
+        car.AcquisitionDate = new DateOnly(2026, 1, 1);
+        car.TaxRateOverride = 75m;
+
+        Assert.Equal(50m, DepreciationCalculator.TaxRate(car));
+    }
+
+    [Fact]
     public void RoundingResidueLandsInTheLastMonth()
     {
         var a = Laptop(1, 1);
