@@ -108,7 +108,11 @@ public class CompanyTransferTests
         await using var again = t.NewContext(new OfficeUser("boris@example.com", b.Id));
         await Assert.ThrowsAsync<ValidationFailedException>(() => CompanyTransfer.ImportAsync(again, file));
         await using var replace = t.NewContext(new OfficeUser("boris@example.com", b.Id));
-        var replacedId = await CompanyTransfer.ImportAsync(replace, file, newId);
+        // Replacing deletes the existing company, so it needs a complete archive of it first.
+        var noArchive = await Assert.ThrowsAsync<ValidationFailedException>(() => CompanyTransfer.ImportAsync(replace, file, newId));
+        Assert.Contains("няма архив", noArchive.Errors[0]);
+        var current = await CompanyTransfer.ExportAsync(replace, newId);
+        var replacedId = await CompanyTransfer.ImportAsync(replace, file, newId, current);
         await using var check = t.NewContext(new OfficeUser("boris@example.com", b.Id));
         Assert.Equal(1, await check.Companies.CountAsync());
         Assert.Equal(before[3], await check.JournalEntries.CountAsync(e => e.CompanyId == replacedId));
@@ -191,7 +195,7 @@ public class CompanyTransferTests
         var zip = await OfficeTransfer.ExportAsync(t.NewContext(new OfficeUser("ana@example.com", a.Id)));
         using var archive = new System.IO.Compression.ZipArchive(new MemoryStream(zip));
         var names = archive.Entries.Select(e => e.FullName).OrderBy(n => n).ToList();
-        Assert.Equal(["companies/Алфа ООД 121684727.accai", "companies/Бета ЕООД 175074752.accai", "office.json"], names);
+        Assert.Equal(["companies/Алфа ООД 121684727.accai", "companies/Бета ЕООД 175074752.accai", "manifest.json", "office.json"], names);
         using var reader = new StreamReader(archive.GetEntry("office.json")!.Open());
         var json = await reader.ReadToEndAsync();
         Assert.Contains("ana@example.com", json);
@@ -219,7 +223,8 @@ public class CompanyTransferTests
         await using (var dbB = t.NewContext(new OfficeUser("boris@example.com", b.Id)))
             bCompany = (await BusyCompanyAsync(dbB)).Id;
 
-        await OfficeTransfer.DeleteAsync(t.NewContext(new OfficeUser("ana@example.com", a.Id)));
+        var archiveA = await OfficeTransfer.ExportAsync(t.NewContext(new OfficeUser("ana@example.com", a.Id)));
+        await OfficeTransfer.DeleteAsync(t.NewContext(new OfficeUser("ana@example.com", a.Id)), archiveA);
 
         await using var all = t.NewContext(null);
         Assert.False(await all.Offices.AnyAsync(o => o.Id == a.Id));

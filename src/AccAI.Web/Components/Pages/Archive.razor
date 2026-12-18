@@ -50,9 +50,22 @@
     {
         <div class="card" style="max-width:760px; margin-top:16px">
             <h2 style="margin-top:0">Изтриване на фирма</h2>
-            <p>Изтрива <b>@S.Company.Name</b> и всичките ѝ данни от сървъра. Преди това файлът .accai се изтегля автоматично като резервно копие.</p>
-            <label>За потвърждение напишете ЕИК на фирмата<input @bind="_confirmEik" @bind:event="oninput" /></label>
-            <button class="danger" disabled="@(Busy || _confirmEik.Trim() != S.Company.Eik)" @onclick="DeleteAsync">Изтегли копие и изтрий</button>
+            <p>Изтрива <b>@S.Company.Name</b> и всичките ѝ данни от сървъра. Възможно е само с проверено копие: подгответе и изтеглете файла .accai, качете го обратно, за да потвърдите, че е запазен, и тогава изтрийте.</p>
+            <button disabled="@Busy" @onclick="PrepareDeleteArchiveAsync">1. Подготви и изтегли копие</button>
+            @if (_deleteReport != null)
+            {
+                <ArchiveReportView Sha256="@_deleteReport.Sha256" Bytes="@_deleteReport.Bytes" Companies="@(new[] { _deleteReport })" />
+                <label class="button">2. Качи запазеното копие
+                    <InputFile accept=".accai" OnChange="UploadDeleteArchiveAsync" style="display:none" />
+                </label>
+            }
+            @if (_deleteUploaded != null)
+            {
+                <p class="notice">Каченият файл е същото копие (SHA-256 съвпада).</p>
+                <label class="check"><input type="checkbox" @bind="_deleteStored" /> Потвърждавам, че копието е съхранено и ще бъде пазено поне до посочените срокове.</label>
+                <label>За потвърждение напишете ЕИК на фирмата<input @bind="_confirmEik" @bind:event="oninput" /></label>
+                <button class="danger" disabled="@(Busy || !_deleteStored || _confirmEik.Trim() != S.Company.Eik)" @onclick="DeleteAsync">3. Изтрий фирмата</button>
+            }
         </div>
     }
 }
@@ -99,32 +112,75 @@
 
     private const long MaxUpload = 200L * 1024 * 1024;
 
+    private AccAI.Data.Backup.CompanyFileReport? _deleteReport;
+    private byte[]? _deleteUploaded;
+    private bool _deleteStored;
+
     private async Task ImportAsync()
     {
         var upload = _upload!;
-        if (upload.Existing != null && !await ConfirmAsync($"Фирмата „{upload.Existing.Name}“ ще бъде заменена. Продължаване?")) return;
+        if (upload.Existing != null && !await ConfirmAsync($"Фирмата „{upload.Existing.Name}“ ще бъде заменена. Преди това се изтегля проверено копие на текущите ѝ данни. Продължаване?")) return;
         if (await TryAsync(async () =>
             {
                 S.RequireAdmin();
-                var id = await S.Run(s => AccAI.Data.Backup.CompanyTransfer.ImportAsync(s.Db, upload.File, upload.Existing?.Id));
+                byte[]? current = null;
+                if (upload.Existing is { } existing)
+                {
+                    // A verified copy of the company being replaced is downloaded first and checked again in the import transaction.
+                    (current, _) = await S.Run(s => AccAI.Data.Backup.CompanyTransfer.ExportVerifiedAsync(s.Db, existing.Id));
+                    await DownloadAsync(FileName(existing), current);
+                }
+                var id = await S.Run(s => AccAI.Data.Backup.CompanyTransfer.ImportAsync(s.Db, upload.File, upload.Existing?.Id, current));
                 _upload = null;
                 await S.ReloadCompaniesAsync(id);
             }, $"Фирмата „{upload.Info.Name}“ е качена и отворена."))
             StateHasChanged();
     }
 
+    private async Task PrepareDeleteArchiveAsync()
+    {
+        var company = S.Company!;
+        await TryAsync(async () =>
+        {
+            S.RequireAdmin();
+            _deleteReport = null;
+            _deleteUploaded = null;
+            _deleteStored = false;
+            var (bytes, report) = await S.Run(s => AccAI.Data.Backup.CompanyTransfer.ExportVerifiedAsync(s.Db, company.Id));
+            _deleteReport = report;
+            await DownloadAsync(FileName(company), bytes);
+        });
+    }
+
+    private async Task UploadDeleteArchiveAsync(InputFileChangeEventArgs e) => await TryAsync(async () =>
+    {
+        S.RequireAdmin();
+        _deleteUploaded = null;
+        if (e.File.Size > MaxUpload) throw new ValidationFailedException([$"Файлът е по-голям от {MaxUpload / 1024 / 1024} MB."]);
+        using var ms = new MemoryStream();
+        await e.File.OpenReadStream(MaxUpload).CopyToAsync(ms);
+        var bytes = ms.ToArray();
+        if (_deleteReport == null || AccAI.Data.Backup.CompanyTransfer.Sha256(bytes) != _deleteReport.Sha256)
+            throw new ValidationFailedException(["Каченият файл не е подготвеното копие. Качете изтегления файл .accai без промени."]);
+        _deleteUploaded = bytes;
+    });
+
     private async Task DeleteAsync()
     {
         var company = S.Company!;
+        var archive = _deleteUploaded;
+        if (archive == null || !_deleteStored) return;
         if (!await ConfirmAsync($"Фирмата „{company.Name}“ ще бъде изтрита окончателно. Продължаване?")) return;
         await TryAsync(async () =>
         {
             S.RequireAdmin();
-            var bytes = await S.Run(s => AccAI.Data.Backup.CompanyTransfer.ExportAsync(s.Db, company.Id));
-            await DownloadAsync(FileName(company), bytes);
-            await S.Run(s => AccAI.Data.Backup.CompanyTransfer.DeleteAsync(s.Db, company.Id));
+            // Checked again against the data as it is now; refused if anything changed since the copy.
+            await S.Run(s => AccAI.Data.Backup.CompanyTransfer.DeleteVerifiedAsync(s.Db, company.Id, archive));
             _confirmEik = "";
+            _deleteReport = null;
+            _deleteUploaded = null;
+            _deleteStored = false;
             await S.ReloadCompaniesAsync();
-        }, $"Фирмата „{company.Name}“ е изтрита. Копието е изтеглено.");
+        }, $"Фирмата „{company.Name}“ е изтрита. Проверено копие е при вас; действието е записано в дневника на офиса.");
     }
 }
