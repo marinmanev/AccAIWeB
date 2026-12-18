@@ -85,7 +85,11 @@ public class PayrollTests
         employee.CompanyId = t.Company.Id;
         await svc.SaveEmployeeAsync(employee);
         t.Db.Absences.AddRange(
-            new Absence { EmployeeId = employee.Id, Type = AbsenceType.SickLeave, From = new DateOnly(2026, 2, 26), To = new DateOnly(2026, 2, 27) },
+            new Absence
+            {
+                EmployeeId = employee.Id, Type = AbsenceType.SickLeave, From = new DateOnly(2026, 2, 26), To = new DateOnly(2026, 2, 27),
+                SicknessInsuranceServiceMonthsAtStart = 6,
+            },
             new Absence { EmployeeId = employee.Id, Type = AbsenceType.SickLeave, From = new DateOnly(2026, 2, 28), To = new DateOnly(2026, 3, 3) });
         await t.Db.SaveChangesAsync();
 
@@ -93,6 +97,90 @@ public class PayrollTests
         var slip = Assert.Single(run.Payslips);
         Assert.Equal(0, slip.SickDaysEmployer);
         Assert.Equal(1, slip.SickDaysNoi); // 3 March is a public holiday, not a working sick-leave day.
+    }
+
+    [Fact]
+    public async Task GeneralIllnessRequiresSixVerifiedMonthsOfSicknessAndMaternityInsurance()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new PayrollService(t.Db, t.Ledger);
+        var employee = Emp();
+        employee.CompanyId = t.Company.Id;
+        await svc.SaveEmployeeAsync(employee);
+        t.Db.Absences.Add(new Absence
+        {
+            EmployeeId = employee.Id, Type = AbsenceType.SickLeave,
+            From = new DateOnly(2026, 3, 9), To = new DateOnly(2026, 3, 13),
+            SickLeaveReason = SickLeaveReason.GeneralIllness,
+            SicknessInsuranceServiceMonthsAtStart = 5,
+        });
+        await t.Db.SaveChangesAsync();
+
+        var error = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.CalculateAsync(t.Company.Id, 2026, 3));
+        Assert.Contains(error.Errors, x => x.Contains("под 6 месеца"));
+    }
+
+    [Fact]
+    public async Task GeneralIllnessRequiresServiceMonthsToBeVerified()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new PayrollService(t.Db, t.Ledger);
+        var employee = Emp();
+        employee.CompanyId = t.Company.Id;
+        await svc.SaveEmployeeAsync(employee);
+        t.Db.Absences.Add(new Absence
+        {
+            EmployeeId = employee.Id, Type = AbsenceType.SickLeave,
+            From = new DateOnly(2026, 3, 9), To = new DateOnly(2026, 3, 13),
+        });
+        await t.Db.SaveChangesAsync();
+
+        var error = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.CalculateAsync(t.Company.Id, 2026, 3));
+        Assert.Contains(error.Errors, x => x.Contains("липсва потвърден осигурителен стаж"));
+    }
+
+    [Fact]
+    public async Task WorkAccidentDoesNotRequireSixMonthsOfSicknessInsuranceService()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new PayrollService(t.Db, t.Ledger);
+        var employee = Emp();
+        employee.CompanyId = t.Company.Id;
+        await svc.SaveEmployeeAsync(employee);
+        t.Db.Absences.Add(new Absence
+        {
+            EmployeeId = employee.Id, Type = AbsenceType.SickLeave,
+            From = new DateOnly(2026, 3, 9), To = new DateOnly(2026, 3, 13),
+            SickLeaveReason = SickLeaveReason.WorkAccident,
+        });
+        await t.Db.SaveChangesAsync();
+
+        var run = await svc.CalculateAsync(t.Company.Id, 2026, 3);
+        var slip = Assert.Single(run.Payslips);
+        Assert.Equal(2, slip.SickDaysEmployer);
+        Assert.Equal(3, slip.SickDaysNoi);
+    }
+
+    [Fact]
+    public async Task PersonUnderEighteenDoesNotNeedSixMonthsForGeneralIllness()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new PayrollService(t.Db, t.Ledger);
+        var employee = Emp(egn: "0801010002");
+        employee.CompanyId = t.Company.Id;
+        await svc.SaveEmployeeAsync(employee);
+        t.Db.Absences.Add(new Absence
+        {
+            EmployeeId = employee.Id, Type = AbsenceType.SickLeave,
+            From = new DateOnly(2025, 3, 10), To = new DateOnly(2025, 3, 13),
+            SickLeaveReason = SickLeaveReason.GeneralIllness,
+        });
+        await t.Db.SaveChangesAsync();
+
+        var run = await svc.CalculateAsync(t.Company.Id, 2025, 3);
+        var slip = Assert.Single(run.Payslips);
+        Assert.Equal(2, slip.SickDaysEmployer);
+        Assert.Equal(2, slip.SickDaysNoi);
     }
 
     [Fact]
