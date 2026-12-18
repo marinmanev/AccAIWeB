@@ -55,6 +55,9 @@ public static class VatReturnCalculator
     public static VatReturnFigures Calculate(IReadOnlyCollection<SalesLedgerRow> sales, IReadOnlyCollection<PurchaseLedgerRow> purchases,
         decimal coefficient = 0, decimal carriedCredit = 0)
     {
+        if (coefficient is < 0m or > 1m)
+            throw new ArgumentOutOfRangeException(nameof(coefficient), coefficient, "Коефициентът за частичен данъчен кредит трябва да е между 0 и 1.");
+
         var f = new VatReturnFigures
         {
             SalesCount = sales.Count,
