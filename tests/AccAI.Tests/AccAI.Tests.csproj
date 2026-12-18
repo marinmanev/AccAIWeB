@@ -27,6 +27,7 @@
     <ProjectReference Include="..\..\src\AccAI.Data\AccAI.Data.csproj" />
     <ProjectReference Include="..\..\src\AccAI.Data.Postgres\AccAI.Data.Postgres.csproj" />
     <ProjectReference Include="..\..\src\AccAI.Printing\AccAI.Printing.csproj" />
+    <ProjectReference Include="..\..\src\AccAI.Web\AccAI.Web.csproj" />
   </ItemGroup>
 
 </Project>
