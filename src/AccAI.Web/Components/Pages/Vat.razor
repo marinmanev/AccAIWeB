@@ -68,11 +68,11 @@
         {
             <p class="muted">По потвърдените събития прагът не е превишен. Проверете и всички ръчни/неясни събития по-долу.</p>
         }
-        @if (_previousTurnover is { } previous && (previous.IncludedTurnover > previous.NationalThreshold || previous.PossibleThresholdExceeded))
+        @if (_year == 2026)
         {
-            <p class="notice warn">
-                Предходната календарна година (@(_year - 1)) има оборот над прага или неразгледани събития, които могат да го надхвърлят.
-                Проверете регистрационния статус и приложимостта на режима за малки предприятия.
+            <p class="muted small">
+                За 2025 г. се прилагаше предходният режим с проследяване на оборота за 12 последователни месеца.
+                Този екран показва календарна година и не замества проверката на преходния режим за 2025 г.
             </p>
         }
 
@@ -87,7 +87,7 @@
                         {
                             <tr>
                                 <td>@Date(item.Date)</td>
-                                <td>@(item.DocumentId is null ? "Ръчно събитие" : $"Документ № {item.DocumentId}")</td>
+                                <td>@item.SourceReference</td>
                                 <td>@item.Description</td>
                                 <td class="num">@Money(item.Amount)</td>
                                 <td>@item.Reason</td>
@@ -122,13 +122,13 @@
         {
             <div class="table-wrap">
                 <table class="grid">
-                    <thead><tr><th>Дата</th><th>Описание</th><th class="num">Сума</th><th>Класификация</th><th>Доказателство</th><th></th></tr></thead>
+                    <thead><tr><th>Дата</th><th>Описание</th><th class="num">Сума</th><th>Класификация</th><th>Правно основание</th><th>Доказателство</th><th></th></tr></thead>
                     <tbody>
                         @foreach (var item in t.Events.Where(x => x.AdjustmentId is not null))
                         {
                             <tr>
                                 <td>@Date(item.Date)</td><td>@item.Description</td><td class="num">@Money(item.Amount)</td>
-                                <td>@VatTurnoverDecisionText(item.Decision)</td><td>@item.Reason</td>
+                                <td>@VatTurnoverDecisionText(item.Decision)</td><td>@item.Reason</td><td>@item.EvidenceReference</td>
                                 <td>
                                     @if (S.CanEdit)
                                     {
@@ -209,7 +209,6 @@
 
     private VatPeriodData? _data;
     private VatTurnoverOverview? _turnover;
-    private VatTurnoverOverview? _previousTurnover;
     private DateOnly _turnoverDate = DateOnly.FromDateTime(DateTime.Today);
     private decimal _turnoverAmount;
     private string _turnoverDescription = "", _turnoverLegalBasis = "", _turnoverEvidence = "";
@@ -236,9 +235,6 @@
             var p = Period;
             _data = await S.Run(s => s.Vat.PrepareAsync(S.CompanyId, p, _coefficient));
             _turnover = await S.Run(s => s.Vat.AnnualTurnoverAsync(S.CompanyId, _year));
-            _previousTurnover = _year > 2000
-                ? await S.Run(s => s.Vat.AnnualTurnoverAsync(S.CompanyId, _year - 1))
-                : null;
         });
     }
 
