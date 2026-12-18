@@ -44,6 +44,10 @@
                 <span class="muted small">Събития за проверка</span>
                 <h3>@t.ItemsRequiringReview</h3>
             </div>
+            <div>
+                <span class="muted small">Сума за проверка (бруто по събития)</span>
+                <h3>@Money(t.AmountRequiringReview)</h3>
+            </div>
         </div>
         <div style="background:var(--surface-2);border-radius:8px;height:10px;overflow:hidden;margin:12px 0">
             <div style="height:10px;width:@Math.Clamp(t.IncludedTurnover / t.NationalThreshold * 100m,0m,100m).ToString("0.##",Bg)% ;background:var(--accent)"></div>
@@ -100,6 +104,7 @@
 
         <h3>Ръчни оборотни събития извън фактурите</h3>
         <p class="muted small">Използвайте за авансови плащания преди данъчно събитие, корекции или други събития, които не се виждат в продажбен документ. За включване/изключване се изисква законово основание и доказателство.</p>
+        <p class="notice warn small">Не въвеждайте една и съща данъчна основа едновременно като ръчно събитие и като част от фактура. При последваща фактура/кредитно известие проверете дали авансът вече е включен, за да избегнете двойно броене.</p>
         @if (S.CanEdit)
         {
             <div class="form-grid three">
