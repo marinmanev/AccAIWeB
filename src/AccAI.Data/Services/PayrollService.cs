@@ -247,8 +247,9 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
 
         foreach (var absence in absences.Where(a => a.Type == AbsenceType.PaidLeave && a.From <= monthEnd && a.To >= monthStart))
         {
-            // The current calculation is monthly; all mapped dates therefore use this month's calendar.
-            var baseRun = history.Where(r => new DateOnly(r.Year, r.Month, 1) < new DateOnly(monthStart.Year, monthStart.Month, 1))
+            // The leave basis is fixed by the last qualifying month before the leave episode began.
+            var leaveStartMonth = new DateOnly(absence.From.Year, absence.From.Month, 1);
+            var baseRun = history.Where(r => new DateOnly(r.Year, r.Month, 1) < leaveStartMonth)
                 .OrderByDescending(r => r.Year).ThenByDescending(r => r.Month)
                 .SelectMany(r => r.Payslips.Where(p => p.EmployeeId == employee.Id && p.DaysWorked >= 10 && p.WorkingDays > 0)
                     .Select(p => (Run: r, Slip: p)))
