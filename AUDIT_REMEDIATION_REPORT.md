@@ -1,0 +1,127 @@
+# AUDIT_REMEDIATION_REPORT — AccAIWeB
+
+Клон: `claude/project-thread-lthco2` (база `audit/account-security-tests` @ `6db223b`) · PR #5 (чернова, не е слят)
+Дата на доклада: 18.12.2026 · Изпълнител: Claude (Opus 5.5)
+
+> Нищо не е слято в `main` и PR #5 остава чернова, докато докладът не бъде прегледан.
+> Нормативните стойности, които не са сверени с официален текст, са отбелязани изрично в кода (`NormativeRule.Confirmation`, `OpenQuestion`) и в раздел 10.
+
+---
+
+## 1. Установени проблеми
+
+| # | Проблем | Модул |
+|---|---------|-------|
+| P1 | 12 теста падат на SQLite: `no such table: TaxDifferences` (липсваща миграция) и `near "FROM": syntax error` (SQL за таблица без колони освен Id). | AccAI.Data, Backup |
+| P2 | Регистърът на данъчните разлики няма миграция и за PostgreSQL; при пренос, архив и изтриване на фирма тези таблици се губят. | Migrations, CompanyTransfer, DataTransfer |
+| P3 | Данъчна разлика може да се запише без правно основание и документ; сторниранията могат да надхвърлят първоначалната сума; няма защита при едновременен запис; повреден регистър в импортиран файл се приема; липсва история и UI в Closing.razor. | ClosingService, Closing.razor |
+| P4 | ТРЗ взема последната таблица за година, за която няма данни; липсват МРЗ 2027 (660 €), промяната на максималния осигурителен доход от 01.08.2026 (2111,64 → 2300 €) и правилото за МОД по дейности. | PayrollRates, PayrollCalculator, PayrollService |
+| P5 | ЗКПО (ДВ бр. 110/2026): праг 1000 € за ДМА от 2027 г.; специалният режим за AI/HPC активи не е реализиран; пренасянето на загуби не е покрито с тестове за новите правила. | DepreciationCalculator, FixedAssetService, TaxLossCarryForward |
+| P6 | SAF-T: попълва данните на самата фирма като краен собственик на група; схемата се разпознава по име, не по съдържание; празен/невалиден файл може да се изтегли; няма ясно съобщение, че файлът НЕ е подаден. | SaftExporter, NapSchemaStore, Saft.razor |
+| P7 | ДДС: праговете нямат източник; липсва отделна регистрация по чл. 97г; оборотът в Съюза (100 000 €) и проверката за предходната година не са отделени. | VatTurnoverCalculator, VatService, Vat.razor |
+| P8 | Закриване на офис / изтриване на фирма: ZIP се „изтегля“ и данните се трият веднага — без проверка, че архивът е цял, че съдържа всички данни и че потребителят го е запазил; няма възстановяване на офис от архив, отчет за съдържанието, история и указание за сроковете за съхранение. | Office.razor, Archive.razor, OfficeTransfer, CompanyTransfer |
+
+## 2. Направени корекции
+
+| # | Корекция | Комит | Доказващи тестове |
+|---|----------|-------|-------------------|
+| P1 | Миграции `TaxDifferenceRegister` (SQLite + PG). `DataTransfer.SelectSql/InsertSql` дават валиден SQL за таблици само с `Id` (`SELECT Id`, `DEFAULT VALUES`). Липсваща таблица в източника → „Повреден файл“. | `749a3f1` | `MigrationTests.Row_copy_sql_is_valid_when_a_table_has_no_columns_besides_the_id`, `…Both_databases_have_the_tax_difference_migration`, `…An_existing_database_upgrades_to_the_tax_difference_register`, 12-те възстановени теста в `BackupTests`/`CompanyTransferTests` |
+| P2 | Данъчните разлики и сторниранията се пренасят при експорт/импорт/изтриване/архив; тест, че планът за пренос покрива всяка таблица с `CompanyId`. | `749a3f1` | `MigrationTests.Every_table_in_the_transfer_plan_exists_in_the_model`, `…Sqlite_/Postgres_migrations_cover_the_whole_model`, `CompanyTransferTests.Deleting_a_company_removes_all_its_rows_and_nothing_else` |
+| P3 | Задължителни основание и документ; `TaxDifferenceRegisterValidator` (структурни и документни грешки); сума на сторниранията ≤ първоначалната; `Revision` като concurrency token (миграция `TaxDifferenceRevision`); история от AuditLog; блокиращи проверки преди приключване на година; невалиден регистър във файл → нищо не се импортира; пълен UI в Closing.razor. | `d9128c9` | `TaxDifferenceTests` (10 теста), напр. `Reversals_cannot_exceed_the_original_amount`, `Two_users_reversing_at_the_same_time_cannot_over_reverse`, `An_edit_based_on_an_old_revision_is_refused`, `A_company_file_with_a_damaged_register_is_not_imported`, `Closing_is_blocked_by_undocumented_or_inconsistent_differences` |
+| P4 | `RegulatoryDataMissingException` извън проверените периоди (без fallback); таблица `MinimumWage` (2026: 620,20 €; 2027: 660 €); ЗБДОО 2026 с два периода (2111,64 / 2300 €); МОД по таблица 1А за 08–12.2026 или ръчен МОД с източник; проверка на МРЗ при назначаване и при изчисляване; миграция `PayrollMinimumInsurableIncome`; UI показва периода и източника. | `6591303` | `PayrollRegulatoryTests` (12 метода, част са Theory), напр. `Maximum_insurable_income_is_2111_64_until_July_and_2300_from_August_2026`, `Rates_are_refused_outside_the_verified_periods`, `Payroll_for_an_unsupported_year_is_refused_with_a_clear_message`, `Part_time_employee_is_insured_on_the_prorated_minimum_insurable_income`, `Contract_terminated_mid_month_is_paid_only_for_days_under_contract` |
+| P5 | Праг 357,90 € (700 лв.) до 2026 г. и 1000 € от 2027 г.; под прага данъчният план = счетоводния; AI/HPC режим само при изрично отбелязване + документи, двойна норма (до 100 %) само за 2027–2029; миграция `FixedAssetAiHpcRegime`; тестове за загубите (5 години за 2026, 70 % и FIFO от 2027). | `27051e6` | `ZkpoRulesTests` (20 случая), напр. `Below_the_threshold_tax_follows_the_accounting_depreciation`, `Special_regime_is_never_applied_automatically_to_computers_or_servers`, `Special_regime_doubles_the_rate_only_in_2027_to_2029`, `From_2027_the_deduction_is_capped_at_70_percent_and_applied_oldest_first` |
+| P6 | Полета за собственост/група във фирмата (миграция `SaftOwnership`), без автоматично попълване на фирмата като собственик; разпознаване на схемата по съдържание + SHA-256; файл с грешки не се изтегля; имена `SAFT_{ЕИК}_{yyyyMM}.xml`; проверка на корен и namespace; съобщение „Файлът НЕ е подаден“ и следващи стъпки. | `afbe692` | `SaftTests.The_company_is_never_reported_as_its_own_group_parent`, `…Invalid_documents_are_rejected_by_the_schema`, `…File_names_carry_the_eik_and_period_in_ascii`, `…Built_in_schema_is_identified_by_content_not_by_name_or_attribute` |
+| P7 | `VatRegistrationRules`: праг по години с член, ДВ, период и дата на проверка; чл. 97г като отделна регистрация (срок 7 дни преди данъчното събитие, само от 01.01.2027, независимо от оборота); оборот в Съюза 100 000 € като отделно правило; предходната година в годишния мониторинг; UI в Vat.razor. | `cc36043` | `VatRegistrationRulesTests` (15 случая): `Turnover_equal_to_the_threshold_is_not_an_exceedance_and_one_cent_more_is` (2026–2029), `Exceedance_on_31_December_gives_a_deadline_in_the_next_year`, `Article97g_deadline_is_seven_days_before_the_chargeable_event_regardless_of_turnover`, `Article97g_is_not_applied_before_it_enters_into_force`, `Union_limit_is_exceeded_only_above_100000`, `Annual_turnover_reports_previous_year_exceedance_separately` |
+| P8 | `manifest.json` със SHA-256 на всеки файл в ZIP; `OfficeTransfer.VerifyAsync` (ZIP се отваря, контролни суми, всеки .accai е валиден и има същия брой записи като живите данни, всяка фирма точно веднъж, брой потребители/записи в дневника); `DeleteAsync(db, archive)` проверява отново в транзакцията на изтриването; `CompanyTransfer.DeleteVerifiedAsync` (публичното изтриване без архив е `internal`); замяна при импорт само с проверен архив на заменяната фирма; запис в дневника на офиса (име, ЕИК, SHA-256, брой записи); `RestoreCompaniesAsync` (всичко или нищо); отчет за съдържанието и срокове за съхранение (`RetentionRules`); UI на три стъпки: подготви+провери+изтегли → качи обратно запазения файл (SHA-256 трябва да съвпада) → потвърди съхранението и напиши име/ЕИК. | `c889a85` | `ArchiveSafetyTests` (6): `An_office_is_not_closed_without_an_archive_or_with_a_broken_one` (липсващ, отрязан, променен, непълен архив, без manifest), `An_archive_made_before_a_change_does_not_allow_deleting_the_newer_data`, `The_archive_report_lists_contents_hash_and_retention_dates`, `Retention_periods_are_fifty_years_for_payroll_and_ten_for_registers`, `A_closed_office_is_restored_from_its_archive_into_a_new_office`, `A_company_is_deleted_only_with_a_matching_archive_and_the_deletion_is_logged`; E2E стъпки `delete company with verified copy`, `restore company from office archive`, `close office with verified archive`, `closed office cannot sign in` |
+
+Принцип за доказване: всеки нов тест пада на кода преди корекцията (липсваща таблица/миграция, липсващ API или поведение, което корекцията забранява) и минава след нея. За P1 падането е видимо в историята на CI на базовия клон; за P3–P8 тестовете проверяват поведение, което старият код разрешава (напр. изтриване без архив, сторниране над сумата, fallback към последната таблица).
+
+## 3. Променени файлове (без генерираните `*.Designer.cs` и snapshot файловете)
+
+- **Core:** `Closing/TaxDifferenceRegisterValidator.cs` (нов), `Entities/TaxDifference.cs`, `Entities/Payroll.cs`, `Payroll/PayrollRates.cs`, `Payroll/PayrollCalculator.cs`, `Assets/DepreciationCalculator.cs`, `Entities/FixedAsset.cs`, `Entities/Company.cs`, `Vat/VatRegistrationRules.cs` (нов), `Vat/VatTurnoverCalculator.cs`, `NormativeRule.cs` (нов), `Archiving/RetentionRules.cs` (нов)
+- **Data:** `AccAI.Data.csproj`, `AccAIDbContext.cs`, `Backup/DataTransfer.cs`, `Backup/CompanyTransfer.cs`, `Backup/CompanyArchive.cs` (нов), `Backup/OfficeTransfer.cs`, `Services/ClosingService.cs`, `Services/PayrollService.cs`, `Services/FixedAssetService.cs`, `Services/CompanyService.cs`, `Services/VatService.cs`, `Saft/SaftExporter.cs`, `Saft/NapSchemaStore.cs`, миграции (раздел 4)
+- **Web:** `Pages/Closing.razor`, `Pages/Payroll.razor`, `Pages/FixedAssets.razor`, `Pages/Saft.razor`, `Pages/Vat.razor`, `Pages/Office.razor`, `Pages/Archive.razor`, `Shared/CompanyDialog.razor`, `Shared/ArchiveReportView.razor` (нов), `wwwroot/app.css`
+- **Tests:** `TestDb.cs`, `BackupTests.cs`, `CompanyTransferTests.cs`, `PayrollTests.cs`, `SaftTests.cs`, нови: `MigrationTests.cs`, `TaxDifferenceTests.cs`, `PayrollRegulatoryTests.cs`, `ZkpoRulesTests.cs`, `VatRegistrationRulesTests.cs`, `ArchiveSafetyTests.cs`; E2E `tests/e2e/smoke.js`
+- **Документация:** `AUDIT_REMEDIATION_REPORT.md`
+
+## 4. Миграции
+
+Всички са генерирани с `dotnet ef migrations add` поотделно за двата доставчика; `has-pending-model-changes` е чист и се проверява и от `MigrationTests` при всяко пускане.
+
+| Миграция | SQLite | PostgreSQL | Съдържание |
+|----------|--------|------------|------------|
+| TaxDifferenceRegister | `20261218224828` | `20261218224838` | Таблици `TaxDifferences`, `TaxDifferenceReversals` (FK Restrict), индекси |
+| TaxDifferenceRevision | `20261218225803` | `20261218225816` | `TaxDifferences.Revision` (concurrency token) |
+| PayrollMinimumInsurableIncome | `20261218230900` | `20261218230910` | `Employees.MinimumInsurableIncomeOverride`, `…Source` |
+| FixedAssetAiHpcRegime | `20261218231538` | `20261218231545` | 6 полета за AI/HPC режима |
+| SaftOwnership | `20261218232159` | `20261218232211` | 6 полета за собственост/група в `Companies` |
+
+Фаза 6 не добавя миграции (manifest и проверка са във файла на архива; историята използва съществуващия `AuditLog`).
+
+## 5. Тестове
+
+- Unit/integration (xUnit): **268** теста (от 200 в началото). Нови файлове: виж раздел 3.
+- E2E (Playwright, `tests/e2e/smoke.js`): 39 стъпки, от които нови — `tax difference register`, `payroll normative period`, `vat art. 97g deadline`, `delete company with verified copy`, `restore company from office archive`, `sign in again`, `close office with verified archive`, `closed office cannot sign in`.
+- Нито един тест не е изключен, пропуснат или отслабен. Променени очаквания в съществуващи тестове: имената в ZIP на офиса включват `manifest.json`; замяната и изтриването на офис в тестовете подават архив (новото изискване).
+
+## 6. Резултати на SQLite
+
+`dotnet test -c Release` → **Passed 268 / 268**, Failed 0, Skipped 0 (локално, 18.12.2026, след комит `c889a85`).
+
+## 7. Резултати на PostgreSQL
+
+`ACCAI_TEST_POSTGRES="Host=localhost;Username=accai;Password=accai" dotnet test -c Release` → **Passed 268 / 268** (PostgreSQL 16, локално). Всеки тест работи в собствена нова база.
+
+## 8. Docker и браузър
+
+- **Браузър (локално):** web приложението (SQLite) е стартирано на `http://127.0.0.1:5080`; `node tests/e2e/smoke.js` → **ALL OK** (всички 39 стъпки, вкл. закриване на офис с проверен архив).
+- **GitHub Actions** (jobs `test`, `browser`, `docker`): успешни за всеки комит от `749a3f1` до `c889a85` (runs 50405745958 … 50412500296). Резултатът за комита с този доклад и разширения smoke.js е в PR #5.
+- **Docker локално:** `docker build` не можа да бъде изпълнен в средата за разработка — `dotnet restore` в контейнера няма достъп до `api.nuget.org` (мрежово ограничение на средата, грешка NU1301). Docker образът се изгражда в CI (job `docker`, успешен за всички комити до `c889a85`).
+
+## 9. Проверени източници
+
+| Правило | Източник | Член | В сила | Проверено | Ниво |
+|---------|----------|------|--------|-----------|------|
+| МРЗ 2026: 620,20 €, 3,74 €/ч | ПМС, ДВ (dv.parliament.bg idMat=238961) | — | 01.01.2026 | 18.12.2026 | официален текст |
+| МРЗ 2027: 660 €, 3,98 €/ч | ПМС № 235/29.10.2026, ДВ бр. 100/03.11.2026 (idMat=247238) | — | 01.01.2027 | 18.12.2026 | официален текст |
+| Макс. осигурителен доход 2111,64 / 2300 € | ЗБДОО 2026, ДВ бр. 68/28.07.2026 (idMat=244982) | чл. 9, т. 1 и т. 2 | 01.01.–31.07.2026 / 01.08.–31.12.2026 | 18.12.2026 | официален текст |
+| МОД по дейности 08–12.2026 | ЗБДОО 2026, приложение 1А | чл. 9 | 01.08.2026 | 18.12.2026 | официален текст |
+| Праг ДМА 1000 €, AI/HPC режим, загуби | ЗИД ЗКПО, ДВ бр. 110/08.12.2026 (idMat=248012) | § 1, § 2, § 48, § 49, § 50, § 56 | 01.01.2027 | 18.12.2026 | официален текст |
+| ДДС праг 60 000 / 70 000 / 75 000 € | ЗИД ЗДДС, ДВ бр. 110/08.12.2026 (idMat=248036) | чл. 96, ал. 7 (нова) | 01.01.2027/2028/2029 | 18.12.2026 | официален текст |
+| Регистрация по чл. 97г, срок 7 дни преди данъчното събитие | ЗИД ЗДДС, ДВ бр. 110/2026 | чл. 97г (нов) | 01.01.2027 | 18.12.2026 | официален текст |
+| ДДС праг 2026: 51 130 €, текуща и предходна година, 7-дневен срок, дата на регистрация | ЗИД ЗДДС, ДВ бр. 115/30.12.2025 | чл. 96, ал. 1 и ал. 6, т. 1; чл. 103, т. 1; чл. 168в | 01.01.2026 | 18.12.2026 | вторични (kik-info.com, trudipravo.bg) |
+| Оборот в Съюза 100 000 €, суфикс „-EX“ | ЗИД ЗДДС, ДВ бр. 115/2025; Директива 2006/112/ЕО чл. 284 (изм. 2020/285) | чл. 168е, чл. 168в, ал. 11 | 01.01.2026 | 18.12.2026 | вторични |
+| SAF-T схема 1.0.3 | Заповед на НАП З-ЦУ-30-1797/13.10.2026 | — | 01.11.2026 | 18.12.2026 | вторични; SHA-256 на вградената схема не е сравнен с nra.bg |
+| Съхранение: ведомости 50 г., регистри и ФО 10 г. | Закон за счетоводството (ДВ бр. 95/2015) | чл. 12, ал. 1, т. 1–2 | 01.01.2016 | 18.12.2026 | вторични (kik-info.com фиш I.V.4, trudipravo.bg) |
+
+Всяко правило в кода носи тези данни (`NormativeRule`, `PayrollRates.Source/LastVerified`, `MinimumWage.Source`), а UI ги показва при изчисленията.
+
+## 10. Оставащи рискове и непотвърдени въпроси
+
+1. **ЗБДОО 2027** е приет от Народното събрание, но обнародването в ДВ не е потвърдено → за 2027 г. ставки, максимален доход и МОД **не са въведени**; ТРЗ за 2027 г. спира с ясно съобщение (по изискване „не въвеждай предположения“).
+2. **МРЗ 2025 (550,66 €):** номерът на акта и броят на ДВ не са сверени (отбелязано в кода).
+3. **ДДС 2026 и режим за малки предприятия в ЕС:** стойностите са от вторични източници; официалният текст на ДВ бр. 115/2025 не е прочетен (dv.parliament.bg е достъпен, но този брой не е изтеглен в сесията). Оборотът в Съюза **не се изчислява автоматично** — нужни са данни за доставките във всички държави членки.
+4. **Преход 2026 → 2027 за ДДС:** законът няма преходно правило за лица, регистрирани през 2026 г. на прага 51 130 €; позиция на НАП не е публикувана. Проверката за предходна година за 2026 г. не е налична (2025 г. е по стария 12-месечен режим, който калкулаторът не моделира).
+5. **чл. 97г при аванси по предварителен договор:** срокът тече от първото плащане — функцията приема датата на данъчното събитие, която потребителят трябва да въведе съответно.
+6. **SAF-T:** значенията на кодовете 1–5 за IsPartOfGroup не са намерени в официален източник; празен месец е невалиден по схемата (Customers/Invoice/Journal изискват поне един запис) — файлът не се „допълва“ изкуствено, въпросът е отворен към НАП. Годишният файл и файлът при поискване не са реализирани като отделни видове.
+7. **ЗКПО загуби:** загубите от 2016–2020 г. се третират като изтекли по § 48 — тълкуване, което изисква потвърждение.
+8. **Срокове за съхранение:** номерът на алинеята/точката и началото на срока (от началото на следващия отчетен период) не са сверени с официалния текст на ЗСч; „съхранявай до“ е изчислено по това правило и е обозначено като такова.
+9. **Закриване на офис:** историята на офиса се изтрива заедно с него (по дизайна за GDPR); следата остава в сървърния лог (SHA-256, брой фирми, потребител). Постоянен регистър на закритите офиси изисква отделна таблица — не е добавен. Потребителите не се възстановяват от архив (няма пароли).
+10. **Docker** не е изграден локално (мрежово ограничение); разчита се на CI.
+11. **Големи архиви:** проверката зарежда ZIP и всеки .accai файл в паметта; лимит за качване 500 MB (офис) / 200 MB (фирма).
+
+## 11. Инструкции за внедряване и миграция
+
+1. Направете резервно копие на базата (SQLite файл или `pg_dump`).
+2. Слейте PR #5 в `audit/account-security-tests`, а след преглед — в `main` (нищо не е слято автоматично).
+3. Миграциите се прилагат автоматично при старт (`Database.Migrate`). Ръчно: `dotnet ef database update -p src/AccAI.Data -s src/AccAI.Data` (SQLite) или `-p src/AccAI.Data.Postgres -s src/AccAI.Data.Postgres` (PostgreSQL).
+4. След миграция: всички съществуващи данъчни разлики без основание/документ ще блокират приключването на съответната година — попълнете ги в „Годишно приключване“.
+5. Служители със заплата до 31.07.2026 или след 01.08.2026 без МОД по таблица 1А: въведете ръчен МОД с източник в картона на служителя (иначе ТРЗ спира с обяснение).
+6. ZIP архиви на офис от преди тази версия нямат `manifest.json` и не могат да се използват за закриване — изтеглете нов архив.
+7. Проверка след внедряване: `curl /health`, после `ACCAI_URL=… node tests/e2e/smoke.js` срещу тестов екземпляр (скриптът създава и закрива тестов офис).
+
+## 12. Оценка на готовността
+
+- **Готово за преглед:** всички 7 фази са реализирани с тестове; 268/268 на SQLite и PostgreSQL; E2E „ALL OK“; CI зелен до `c889a85`.
+- **Не е готово за продукция без:** (а) преглед на този доклад; (б) потвърждаване на точките в раздел 10, особено ЗБДОО 2027 (ТРЗ за януари 2027 няма да се изчисли, докато не бъдат въведени обнародваните стойности) и официалния текст на ДВ бр. 115/2025; (в) зелен CI за последния комит.
+- **Препоръка:** сливане след преглед, като въвеждането на ЗБДОО 2027 се направи като отделна промяна веднага след обнародването му.

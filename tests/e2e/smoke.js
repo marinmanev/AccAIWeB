@@ -114,6 +114,33 @@ const problems = [];
     await page.waitForTimeout(800);
     await page.screenshot({ path: '/tmp/shots/saft_before.png' });
   });
+  await step('tax difference register', async () => {
+    await page.click('a[href="/closing"]');
+    const form = page.locator('[data-testid=tax-diff-form]');
+    await form.getByLabel('Описание').fill('Глоба по НП');
+    await form.getByLabel('Сума').fill('300');
+    await form.getByLabel('Правно основание *').fill('чл. 26, т. 2 ЗКПО');
+    await form.getByLabel('Документ / доказателство *').fill('НП № 15/2026');
+    await page.click('button:has-text("Добави данъчна разлика")');
+    await page.waitForSelector('td:has-text("Глоба по НП")');
+    const totals = await page.locator('[data-testid=tax-diff-totals]').innerText();
+    if (!totals.includes('300')) throw new Error('totals: ' + totals);
+    await blazorError();
+  });
+  await step('payroll normative period', async () => {
+    await page.click('a[href="/payroll"]');
+    const text = await page.locator('[data-testid=payroll-normative]').innerText();
+    if (!text.includes('ДВ')) throw new Error('no source: ' + text);
+    await blazorError();
+  });
+  await step('vat art. 97g deadline', async () => {
+    await page.click('a[href="/vat"]');
+    await page.getByLabel('Дата на възникване на данъка за доставката').fill('2027-03-15');
+    await page.click('button:has-text("Провери срока")');
+    // The smoke company is VAT-registered, so no separate art. 97g application is due.
+    await page.waitForSelector('text=отделно заявление по чл. 97г не се подава');
+    await blazorError();
+  });
   let accai;
   await step('export company', async () => {
     await page.click('a[href="/archive"]');
@@ -143,9 +170,59 @@ const problems = [];
     const [d] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("Изтегли всички данни")')]);
     await d.saveAs('/tmp/shots/office.zip');
   });
+  await step('delete company with verified copy', async () => {
+    await page.click('a[href="/archive"]');
+    const [d] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("1. Подготви и изтегли копие")')]);
+    const copy = '/tmp/shots/delete-' + d.suggestedFilename();
+    await d.saveAs(copy);
+    await page.setInputFiles('label:has-text("2. Качи запазеното копие") input[type=file]', copy);
+    await page.waitForSelector('text=SHA-256 съвпада');
+    await page.getByLabel('Потвърждавам, че копието е съхранено').check();
+    await page.getByLabel('За потвърждение напишете ЕИК на фирмата').fill('121684727');
+    page.once('dialog', x => x.accept());
+    await page.click('button:has-text("3. Изтрий фирмата")');
+    await page.waitForSelector('text=е изтрита');
+    await blazorError();
+  });
+  await step('restore company from office archive', async () => {
+    await page.click('a[href="/office"]');
+    await page.setInputFiles('label:has-text("Избери архив (ZIP)") input[type=file]', '/tmp/shots/office.zip');
+    await page.waitForSelector('text=Възстановени фирми: 1');
+    await page.click('a[href="/contacts"]');
+    await page.waitForSelector('td:has-text("Клиент АД")');
+    await blazorError();
+  });
   await step('sign out', async () => {
     await page.click('button:has-text("Изход")');
     await page.waitForURL(u => u.pathname.startsWith('/account/login'));
+  });
+  const login = async () => {
+    await page.goto(BASE + '/account/login');
+    await page.fill('input[name=email]', email);
+    await page.fill('input[name=password]', 'parola123');
+    await page.click('button[type=submit]');
+  };
+  await step('sign in again', async () => {
+    await login();
+    await page.waitForURL(u => !u.pathname.startsWith('/account'));
+    await page.waitForTimeout(1500);
+  });
+  await step('close office with verified archive', async () => {
+    await page.click('a[href="/office"]');
+    const [d] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("1. Подготви и изтегли архив")')]);
+    await d.saveAs('/tmp/shots/office-close.zip');
+    await page.setInputFiles('label:has-text("2. Качи запазения архив") input[type=file]', '/tmp/shots/office-close.zip');
+    await page.waitForSelector('text=SHA-256 съвпада');
+    await page.getByLabel('Потвърждавам, че архивът е съхранен').check();
+    await page.getByLabel('За потвърждение напишете името на офиса').fill('Тест офис');
+    page.once('dialog', x => x.accept());
+    await page.click('button:has-text("3. Закрий офиса")');
+    await page.waitForURL(u => u.pathname.startsWith('/account/login'), { timeout: 20000 });
+  });
+  await step('closed office cannot sign in', async () => {
+    await login();
+    await page.waitForTimeout(1500);
+    if (!new URL(page.url()).pathname.startsWith('/account/login')) throw new Error('signed in after the office was closed: ' + page.url());
   });
   await browser.close();
   console.log(problems.length ? 'PROBLEMS:\n' + problems.join('\n') : 'ALL OK');
