@@ -16,7 +16,7 @@
     <b>Корпоративен данък (ЗКПО)</b>
     <div class="toolbar" style="margin-top:6px">
         <label>Други увеличения<input type="number" step="0.01" @bind="_increases" style="width:120px" /></label>
-        <label>Други намаления<input type="number" step="0.01" @bind="_decreases" style="width:120px" /></label>
+        <label>Други намаления (без НИД)<input type="number" step="0.01" @bind="_decreases" style="width:120px" /></label>
         <button @onclick="TaxAsync">Изчисли данъка</button>
         @if (S.CanEdit)
         {
