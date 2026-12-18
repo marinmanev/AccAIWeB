@@ -63,8 +63,8 @@ public static class PayrollCalculator
         p.SickPay = R(sickPay);
         p.Gross = p.BasePay + p.ExperiencePay + p.LeavePay + p.SickPay + p.Bonus;
 
-        // The employer's sick pay carries no social/health contributions. Apply the statutory
-        // activity/qualification minimum proportionally to hours and insured working days.
+        // Employer-paid sick remuneration under КСО art. 40(5) is included in insurable income.
+        // Apply the activity/qualification minimum proportionally to hours and insured working days.
         var minimumMonthly = PayrollRates.MinimumInsurableIncome(company.ActivityCode, e.NkpdCode, monthEnd, e.Position);
         var minimumForMonth = minimumMonthly is null || workingDays.Count == 0 ? 0m :
             minimumMonthly.Value * e.HoursPerDay / 8m * (p.DaysWorked + p.PaidLeaveDays + p.SickDaysEmployer) / workingDays.Count;
