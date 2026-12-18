@@ -246,7 +246,6 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
 
         foreach (var absence in absences.Where(a => a.Type == AbsenceType.PaidLeave && a.From <= monthEnd && a.To >= monthStart))
         {
-            var leaveMonthStart = new DateOnly(Math.Max(absence.From.Year, monthStart.Year), Math.Max(1, monthStart.Month), 1);
             // The current calculation is monthly; all mapped dates therefore use this month's calendar.
             var baseRun = history.Where(r => new DateOnly(r.Year, r.Month, 1) < new DateOnly(monthStart.Year, monthStart.Month, 1))
                 .OrderByDescending(r => r.Year).ThenByDescending(r => r.Month)
@@ -373,6 +372,9 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         var monthStart = new DateOnly(year, month, 1);
         var monthEnd = monthStart.AddMonths(1).AddDays(-1);
         var rates = PayrollRates.For(monthStart);
+        var unpaidByEmployee = new Dictionary<int, (int Counted, int NotCounted)>();
+        foreach (var p in run.Payslips)
+            unpaidByEmployee[p.EmployeeId] = await UnpaidLeaveDaysForMonthAsync(p.EmployeeId, year, month);
         var records = run.Payslips.OrderBy(p => p.Employee!.LastName).Select(p =>
         {
             var e = p.Employee!;
@@ -380,7 +382,7 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
             var first = e.StartDate > monthStart ? e.StartDate.Day : 1;
             var last = e.EndDate is { } end && end < monthEnd ? end.Day : monthEnd.Day;
             var initials = string.Concat(new[] { e.FirstName, e.MiddleName }.Where(x => x.Length > 0).Select(x => x[0]));
-            var unpaid = UnpaidLeaveDaysForMonthAsync(e.Id, year, month).GetAwaiter().GetResult();
+            var unpaid = unpaidByEmployee[e.Id];
             return new D1Record(month, year, company.Eik, e.Egn, e.LastName, initials, InsuredType: 1,
                 first, last,
                 DaysWithContributions: p.DaysWorked + p.PaidLeaveDays, DaysSick: p.SickDaysNoi, DaysChildCare: p.MaternityDays,
