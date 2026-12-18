@@ -39,7 +39,21 @@
                             @foreach (var t in Treatments) { <option value="@t">@Labels.Treatment(t)</option> }
                         </select>
                     </label>
-                    <span></span><span></span>
+                    @if (Direction == DocumentDirection.Sale)
+                    {
+                        <label>Оборот по чл. 168в ЗДДС
+                            <select @bind="_doc.VatTurnoverOverride">
+                                @foreach (var mode in Enum.GetValues<VatTurnoverOverride>())
+                                {
+                                    <option value="@mode">@VatTurnoverOverrideText(mode)</option>
+                                }
+                            </select>
+                        </label>
+                        <label>Основание при ръчно включване/изключване
+                            <input @bind="_doc.VatTurnoverNote" placeholder="Напр. съпътстваща доставка / основна дейност" />
+                        </label>
+                    }
+                    <span></span>
                     <label>Основание за 0% ДДС<input @bind="_doc.VatExemptionReason" /></label>
                 </div>
                 <table class="grid" style="margin-top:10px">
@@ -182,6 +196,15 @@
         Recalculate();
     }
 
+    public static string VatTurnoverOverrideText(VatTurnoverOverride mode) => mode switch
+    {
+        VatTurnoverOverride.Automatic => "Автоматично според вида доставка",
+        VatTurnoverOverride.Include => "Включи в националния оборот",
+        VatTurnoverOverride.Exclude => "Изключи от националния оборот",
+        VatTurnoverOverride.RequiresReview => "Изисква проверка",
+        _ => "Невалидна стойност",
+    };
+
     private void Recalculate()
     {
         _preview = new Document { Lines = _lines };
@@ -234,6 +257,7 @@
     {
         var doc = _doc!;
         doc.VatExemptionReason = string.IsNullOrWhiteSpace(doc.VatExemptionReason) ? null : doc.VatExemptionReason.Trim();
+        doc.VatTurnoverNote = string.IsNullOrWhiteSpace(doc.VatTurnoverNote) ? null : doc.VatTurnoverNote.Trim();
         doc.Number = doc.Number.Trim();
         var lines = _lines.Where(l => !string.IsNullOrWhiteSpace(l.Description) || l.UnitPrice != 0).ToList();
         var ok = await TryAsync(async () =>
