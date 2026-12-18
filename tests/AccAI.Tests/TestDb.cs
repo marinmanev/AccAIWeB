@@ -68,6 +68,36 @@ public sealed class TestDb : IAsyncDisposable
         _pg != null ? AccAI.Data.Postgres.PostgresDatabase.Options(_pg) : new DbContextOptionsBuilder<AccAIDbContext>().UseSqlite(_conn!).Options,
         user ?? _user);
 
+    /// <summary>
+    /// A temporary tax difference from 2025 partly reversed in 2026 and a permanent one, written straight to the
+    /// tables so that transfer tests do not depend on the validation rules of the closing service.
+    /// </summary>
+    public static async Task<(TaxDifference Temporary, TaxDifferenceReversal Reversal)> AddTaxDifferencesAsync(AccAIDbContext db, int companyId)
+    {
+        var temporary = new TaxDifference
+        {
+            CompanyId = companyId, OriginYear = 2025, Description = "Неизплатени доходи на физически лица", Nature = TaxDifferenceNature.Temporary,
+            Direction = TaxDifferenceDirection.IncreaseTaxableResult, Amount = 1200m, ExpectedReversalYear = 2026,
+            LegalBasis = "чл. 42, ал. 1 ЗКПО", EvidenceReference = "Ведомост 12/2025",
+        };
+        var permanent = new TaxDifference
+        {
+            CompanyId = companyId, OriginYear = 2026, Description = "Глоби", Nature = TaxDifferenceNature.Permanent,
+            Direction = TaxDifferenceDirection.IncreaseTaxableResult, Amount = 300m,
+            LegalBasis = "чл. 26, т. 2 ЗКПО", EvidenceReference = "НП 15/2026",
+        };
+        db.TaxDifferences.AddRange(temporary, permanent);
+        await db.SaveChangesAsync();
+        var reversal = new TaxDifferenceReversal
+        {
+            CompanyId = companyId, TaxDifferenceId = temporary.Id, Year = 2026, Amount = 700m,
+            LegalBasis = "чл. 42, ал. 2 ЗКПО", EvidenceReference = "Банково извлечение 03/2026",
+        };
+        db.TaxDifferenceReversals.Add(reversal);
+        await db.SaveChangesAsync();
+        return (temporary, reversal);
+    }
+
     public Task<Account> Acc(string code) => Accounts.GetByCodeAsync(Company.Id, code);
 
     public Task<Contact> AddContactAsync(string name = "Клиент АД", string eik = "831641791") =>

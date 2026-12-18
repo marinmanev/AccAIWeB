@@ -57,6 +57,7 @@ public class CompanyTransferTests
             Lines = [new DocumentLine { ItemId = item.Id, Description = item.Name, Quantity = 4, UnitPrice = 10, VatRate = 20, AccountId = goods.Id }],
         });
         await docs.PostAsync(purchase.Id);
+        await TestDb.AddTaxDifferencesAsync(db, company.Id);
         return company;
     }
 
@@ -68,6 +69,14 @@ public class CompanyTransferTests
         await db.JournalEntries.CountAsync(e => e.CompanyId == companyId),
         await db.JournalLines.CountAsync(l => db.JournalEntries.Any(e => e.Id == l.JournalEntryId && e.CompanyId == companyId)),
         await db.PaymentAllocations.CountAsync(),
+        await db.TaxDifferences.CountAsync(d => d.CompanyId == companyId),
+        // Every reversal still points at a difference of the same company with the same amount and year.
+        string.Join(";", (await (from r in db.TaxDifferenceReversals
+                                 join d in db.TaxDifferences on r.TaxDifferenceId equals d.Id
+                                 where r.CompanyId == companyId && d.CompanyId == companyId
+                                 orderby d.OriginYear, r.Year
+                                 select new { d.OriginYear, Origin = d.Amount, r.Year, r.Amount }).ToListAsync())
+            .Select(x => $"{x.OriginYear}/{x.Origin:0.##}->{x.Year}/{x.Amount:0.##}")),
         (await new LedgerService(db).TrialBalanceAsync(companyId, new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 31)))
             .Sum(r => r.ClosingDebit),
     ];
@@ -90,7 +99,9 @@ public class CompanyTransferTests
         Assert.Equal(b.Id, (await readB.Companies.SingleAsync(c => c.Id == newId)).OfficeId);
         var after = await SnapshotAsync(readB, newId);
         Assert.Equal(before[..4], after[..4]);
-        Assert.Equal(before[6], after[6]);
+        Assert.Equal(before[6..], after[6..]);
+        Assert.Equal(2, after[6]);
+        Assert.Equal("2025/1200->2026/700", (string)after[7]);
         Assert.True(await readB.AuditLog.AnyAsync(x => x.CompanyId == newId));
 
         // Importing the same ЕИК again is refused unless it replaces the existing company.
@@ -128,6 +139,9 @@ public class CompanyTransferTests
             await using var desktopDb = new AccAIDbContext(AccAI.Data.Database.SqliteOptions(dbPath));
             Assert.Equal("Алфа ООД", (await desktopDb.Companies.SingleAsync(c => c.Id == id)).Name);
             Assert.Equal(await dbA.JournalEntries.CountAsync(e => e.CompanyId == company.Id), await desktopDb.JournalEntries.CountAsync(e => e.CompanyId == id));
+            Assert.Equal(2, await desktopDb.TaxDifferences.CountAsync(d => d.CompanyId == id));
+            var reversal = await desktopDb.TaxDifferenceReversals.SingleAsync(r => r.CompanyId == id);
+            Assert.Equal(1200m, (await desktopDb.TaxDifferences.SingleAsync(d => d.Id == reversal.TaxDifferenceId)).Amount);
         }
         finally
         {
@@ -155,6 +169,10 @@ public class CompanyTransferTests
         Assert.False(await all.Companies.AnyAsync(c => c.Id == companyA.Id));
         Assert.False(await all.JournalEntries.AnyAsync(e => e.CompanyId == companyA.Id));
         Assert.False(await all.Accounts.AnyAsync(x => x.CompanyId == companyA.Id));
+        Assert.False(await all.TaxDifferences.AnyAsync(x => x.CompanyId == companyA.Id));
+        Assert.False(await all.TaxDifferenceReversals.AnyAsync(x => x.CompanyId == companyA.Id));
+        Assert.Equal(2, await all.TaxDifferences.CountAsync(x => x.CompanyId == companyB.Id));
+        Assert.Equal(1, await all.TaxDifferenceReversals.CountAsync(x => x.CompanyId == companyB.Id));
         Assert.True(await all.JournalEntries.AnyAsync(e => e.CompanyId == companyB.Id));
         Assert.Equal(1, await all.PaymentAllocations.CountAsync());
     }
@@ -180,6 +198,15 @@ public class CompanyTransferTests
         Assert.DoesNotContain("boris", json);
         Assert.DoesNotContain("Чужда", json);
         Assert.DoesNotContain("PasswordHash", json);
+
+        // Each company file in the office archive imports back with its tax difference register.
+        using var entry = new MemoryStream();
+        await using (var s = archive.GetEntry("companies/Алфа ООД 121684727.accai")!.Open()) await s.CopyToAsync(entry);
+        await using var importB = t.NewContext(new OfficeUser("boris@example.com", b.Id));
+        var imported = await CompanyTransfer.ImportAsync(importB, entry.ToArray());
+        await using var readB = t.NewContext(new OfficeUser("boris@example.com", b.Id));
+        Assert.Equal(2, await readB.TaxDifferences.CountAsync(d => d.CompanyId == imported));
+        Assert.Equal(700m, (await readB.TaxDifferenceReversals.SingleAsync(r => r.CompanyId == imported)).Amount);
     }
 
     [Fact]
@@ -201,6 +228,8 @@ public class CompanyTransferTests
         Assert.Equal([bCompany], await all.Companies.Select(c => c.Id).ToListAsync());
         Assert.True(await all.JournalEntries.AnyAsync(e => e.CompanyId == bCompany));
         Assert.Equal(await all.JournalEntries.CountAsync(), await all.JournalEntries.CountAsync(e => e.CompanyId == bCompany));
+        Assert.Equal(await all.TaxDifferences.CountAsync(), await all.TaxDifferences.CountAsync(e => e.CompanyId == bCompany));
+        Assert.Equal(1, await all.TaxDifferenceReversals.CountAsync());
         Assert.NotNull(await new OfficeService(t.NewContext(null)).AuthenticateAsync("boris@example.com", "parola456"));
     }
 }
