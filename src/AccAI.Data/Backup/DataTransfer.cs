@@ -50,6 +50,7 @@ public static class DataTransfer
         ("VatReturns", [("CompanyId", "Companies")]),
         ("TaxLossCarryForwards", [("CompanyId", "Companies")]),
         ("TaxLossApplications", [("CompanyId", "Companies"), ("TaxLossCarryForwardId", "TaxLossCarryForwards")]),
+        ("TaxResearchDevelopmentExpenses", [("CompanyId", "Companies")]),
         ("PayrollRuns", [("CompanyId", "Companies"), ("JournalEntryId", "JournalEntries")]),
         ("Payslips", [("PayrollRunId", "PayrollRuns"), ("EmployeeId", "Employees")]),
         ("AuditLog", [("CompanyId", "Companies")]),
