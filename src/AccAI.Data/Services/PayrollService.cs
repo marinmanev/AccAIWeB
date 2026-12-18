@@ -61,9 +61,21 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         if (a.To < a.From) errors.Add("Крайната дата е преди началната.");
         if (a.Type == AbsenceType.SickLeave)
         {
+            // Continuation certificates in an uninterrupted episode inherit the reason and the
+            // verified service basis from the first record; do not ask users to re-enter it.
+            var previousEpisode = await db.Set<Absence>()
+                .Where(x => x.EmployeeId == a.EmployeeId && x.Type == AbsenceType.SickLeave && x.Id != a.Id &&
+                            x.From < a.From && x.To.AddDays(1) >= a.From)
+                .OrderBy(x => x.From).FirstOrDefaultAsync();
+            if (previousEpisode is not null)
+            {
+                a.SickLeaveReason = previousEpisode.SickLeaveReason;
+                a.SicknessInsuranceServiceMonthsAtStart = previousEpisode.SicknessInsuranceServiceMonthsAtStart;
+            }
+
             if (!Enum.IsDefined(typeof(SickLeaveReason), a.SickLeaveReason))
                 errors.Add("Изберете валидна причина за болничния.");
-            if (a.SicknessInsuranceServiceMonthsAtStart is < 0 or > 600)
+            if (a.SicknessInsuranceServiceMonthsAtStart is < 0m or > 600m)
                 errors.Add("Осигурителният стаж за общо заболяване и майчинство трябва да е от 0 до 600 месеца.");
             if (a.SickLeaveReason == SickLeaveReason.GeneralIllness && a.SicknessInsuranceServiceMonthsAtStart is null && a.EmployeeId != 0)
             {
@@ -71,7 +83,7 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
                 var birthDate = BulgarianIds.BirthDateFromEgn(employee.Egn);
                 var isMinor = birthDate is { } dob && dob.AddYears(18) > a.From;
                 if (!isMinor)
-                    errors.Add("За болничен поради общо заболяване въведете потвърдените от осигурителната история месеци стаж към началото на болничната поредица.");
+                    errors.Add("За болничен поради общо заболяване въведете потвърдения осигурителен стаж (включително пропорционалния стаж при непълно работно време) към началото на болничната поредица.");
             }
         }
         else
