@@ -292,10 +292,17 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         // remuneration types require their own payroll components and supporting source records.
         var daily = employee.BaseSalary * employee.HoursPerDay / 8m / workingDays.Count * (1 + experience / 100m) +
                     bonus / workingDays.Count;
+        var monthStart = new DateOnly(year, month, 1);
         foreach (var episode in PayrollCalculator.SickEpisodes(absences))
         {
-            foreach (var day in WorkCalendar.WorkingDays(year, month).Where(d => d >= episode.From && d <= episode.To).Take(2))
-                result[day] = daily;
+            var paidDaysRemaining = 2;
+            var through = episode.To < monthEnd ? episode.To : monthEnd;
+            for (var day = episode.From; day <= through && paidDaysRemaining > 0; day = day.AddDays(1))
+            {
+                if (!WorkCalendar.IsWorkingDay(day)) continue;
+                if (day >= monthStart) result[day] = daily;
+                paidDaysRemaining--;
+            }
         }
         return result;
     }
