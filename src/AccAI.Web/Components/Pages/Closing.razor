@@ -67,6 +67,64 @@
             </tbody>
         </table>
     </div>
+
+    <h3>Разходи за научноизследователска и развойна дейност (чл. 69 ЗКПО)</h3>
+    <p class="muted small">Допълнителното намаление е 25% от квалифицираните разходи в годината на отчитането им. Посочете данните и потвърдете условията; AccAI не удостоверява научния характер на проекта или документите.</p>
+    @if (S.CanEdit && _fy is { IsClosed: false })
+    {
+        <div class="form-grid three">
+            <label>Проект / разход
+                <input @bind="_rdDescription" />
+            </label>
+            <label>Вид дейност
+                <select @bind="_rdActivityKind">
+                    @foreach (var kind in Enum.GetValues<ResearchDevelopmentActivityKind>())
+                    {
+                        <option value="@kind">@ResearchDevelopmentActivityText(kind)</option>
+                    }
+                </select>
+            </label>
+            <label>Размер на счетоводния разход
+                <input type="number" min="0.01" step="0.01" @bind="_rdAmount" />
+            </label>
+            <label><input type="checkbox" @bind="_rdIsContracted" /> Дейността е възложена с договор</label>
+            <label><input type="checkbox" @bind="_rdMarketTermsConfirmed" /> Възлагането е при пазарни условия</label>
+            <label><input type="checkbox" @bind="_rdHasPublicFinancialAid" /> Има публично финансово подпомагане</label>
+            <label><input type="checkbox" @bind="_rdOtherRequirementsConfirmed" /> Потвърдени са останалите изисквания на ЗКПО</label>
+            <label><input type="checkbox" @bind="_rdCapitalizedAsIntangibleAsset" /> Разходът е включен в стойността на ДНА</label>
+            <label>Документ / проектно досие
+                <input @bind="_rdEvidenceReference" />
+            </label>
+        </div>
+        <div class="toolbar" style="margin-top:8px">
+            <button class="primary" disabled="@Busy" @onclick="AddResearchDevelopmentExpenseAsync">Добави разход за НИД</button>
+        </div>
+    }
+    <div class="table-wrap">
+        <table class="grid">
+            <thead><tr><th>Проект</th><th>Дейност</th><th class="num">Разход</th><th>Условия</th><th class="num">Доп. намаление</th><th>Документ</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var expense in _rdExpenses)
+                {
+                    <tr>
+                        <td>@expense.Description</td>
+                        <td>@ResearchDevelopmentActivityText(expense.ActivityKind)</td>
+                        <td class="num">@Money(expense.Amount)</td>
+                        <td>@(expense.QualifiesForArt69Paragraph1 ? "Допустим по ал. 1" : expense.CapitalizedAsIntangibleAsset ? "ДНА – отделен режим по ал. 2/3" : "Не покрива всички условия")</td>
+                        <td class="num">@Money(expense.AdditionalReduction)</td>
+                        <td>@expense.EvidenceReference</td>
+                        <td>
+                            @if (S.CanEdit && _fy is { IsClosed: false })
+                            {
+                                <button class="icon" title="Изтрий" disabled="@Busy" @onclick="() => DeleteResearchDevelopmentExpenseAsync(expense.Id)">✕</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <p class="muted small">Допълнително намаление, включено в данъчния резултат: <b>@Money(_rdExpenses.Sum(x => x.AdditionalReduction))</b></p>
 </div>
 <div style="display:grid; grid-template-columns: 1fr 1fr; gap:16px; align-items:start">
     <div>
@@ -88,6 +146,13 @@
     private decimal _lossAmount;
     private string _lossNote = "";
     private List<TaxLossRegisterRow> _losses = [];
+    private List<TaxResearchDevelopmentExpenseRow> _rdExpenses = [];
+    private string _rdDescription = "";
+    private ResearchDevelopmentActivityKind _rdActivityKind = ResearchDevelopmentActivityKind.AppliedResearch;
+    private decimal _rdAmount;
+    private bool _rdIsContracted, _rdMarketTermsConfirmed, _rdHasPublicFinancialAid,
+        _rdOtherRequirementsConfirmed, _rdCapitalizedAsIntangibleAsset;
+    private string _rdEvidenceReference = "";
     private string _status = "";
 
     private YearEndInputs Inputs => new(_increases, _decreases);
@@ -99,6 +164,7 @@
         (_balance, _income) = await S.Run(s => s.Closing.StatementsAsync(c, y));
         _fy = await S.Run(s => s.Db.FiscalYears.AsNoTracking().SingleOrDefaultAsync(f => f.CompanyId == c && f.Year == y));
         _losses = await S.Run(s => s.Closing.TaxLossesAsync(c, y));
+        _rdExpenses = await S.Run(s => s.Closing.ResearchDevelopmentExpensesAsync(c, y));
         var assets = _balance.Single(l => l.Key == "A.T").Current;
         var liabilities = _balance.Single(l => l.Key == "P.T").Current;
         _status = _fy is null ? $"Няма финансова {y} година." :
@@ -114,7 +180,8 @@
             var t = await S.Run(s => s.Closing.TaxAsync(c, y, inputs));
             var carry = t.LossCarryForward;
             _status = $"Счетоводен резултат {Money(t.AccountingResult)}; + счетоводна амортизация {Money(t.AccountingDepreciation)}; " +
-                      $"- данъчна амортизация {Money(t.TaxDepreciation)}; + увеличения {Money(t.OtherIncreases)}; - намаления {Money(t.OtherDecreases)} " +
+                      $"- данъчна амортизация {Money(t.TaxDepreciation)}; + увеличения {Money(t.OtherIncreases)}; - намаления {Money(t.OtherDecreases)}; " +
+                      $"- допълнително намаление за НИД {Money(t.ResearchDevelopmentReduction)} " +
                       $"= данъчен резултат {Money(t.TaxResult)}. Приспаднати загуби {Money(t.LossesApplied)} " +
                       (carry is null ? "" : $"(налични {Money(carry.AvailableLosses)}, лимит {Money(carry.DeductionLimit)}). ") +
                       $"Облагаема печалба {Money(t.TaxableProfit)}. Данък 10%: {Money(t.Tax)}.";
@@ -150,6 +217,59 @@
                 S.RequireEdit();
                 await S.Run(s => s.Closing.DeleteTaxLossAsync(S.CompanyId, id));
             }, "Записът за данъчната загуба е изтрит."))
+            await LoadAsync();
+    }
+
+    public static string ResearchDevelopmentActivityText(ResearchDevelopmentActivityKind kind) => kind switch
+    {
+        ResearchDevelopmentActivityKind.FundamentalResearch => "Фундаментални изследвания",
+        ResearchDevelopmentActivityKind.AppliedResearch => "Приложни изследвания",
+        ResearchDevelopmentActivityKind.Development => "Развойна дейност",
+        _ => kind.ToString(),
+    };
+
+    private async Task AddResearchDevelopmentExpenseAsync()
+    {
+        var expense = new TaxResearchDevelopmentExpense
+        {
+            CompanyId = S.CompanyId,
+            Year = _year,
+            Description = _rdDescription,
+            ActivityKind = _rdActivityKind,
+            Amount = _rdAmount,
+            IsContracted = _rdIsContracted,
+            MarketTermsConfirmed = _rdMarketTermsConfirmed,
+            HasPublicFinancialAid = _rdHasPublicFinancialAid,
+            OtherRequirementsConfirmed = _rdOtherRequirementsConfirmed,
+            CapitalizedAsIntangibleAsset = _rdCapitalizedAsIntangibleAsset,
+            EvidenceReference = string.IsNullOrWhiteSpace(_rdEvidenceReference) ? null : _rdEvidenceReference.Trim(),
+        };
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(x => x.Closing.SaveResearchDevelopmentExpenseAsync(expense));
+            }, "Разходът за НИД е записан."))
+        {
+            _rdDescription = "";
+            _rdAmount = 0;
+            _rdIsContracted = false;
+            _rdMarketTermsConfirmed = false;
+            _rdHasPublicFinancialAid = false;
+            _rdOtherRequirementsConfirmed = false;
+            _rdCapitalizedAsIntangibleAsset = false;
+            _rdEvidenceReference = "";
+            await LoadAsync();
+        }
+    }
+
+    private async Task DeleteResearchDevelopmentExpenseAsync(int id)
+    {
+        if (!await ConfirmAsync("Изтриване на този запис за разход за НИД?")) return;
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(x => x.Closing.DeleteResearchDevelopmentExpenseAsync(S.CompanyId, id));
+            }, "Записът за разхода за НИД е изтрит."))
             await LoadAsync();
     }
 
