@@ -97,6 +97,16 @@ public class Document
         VatTreatment is VatTreatment.IntraEuAcquisition or VatTreatment.ReverseCharge;
 }
 
+/// <summary>Legal categories eligible for the reduced 9% VAT rate under ЗДДС art. 66a.</summary>
+public enum ReducedVatCategory
+{
+    None = 0,
+    Accommodation = 1,
+    BooksAndPeriodicals = 2,
+    BabyFood = 3,
+    BabyDiapersAndHygiene = 4,
+}
+
 public class DocumentLine
 {
     public int Id { get; set; }
@@ -111,6 +121,8 @@ public class DocumentLine
     public decimal DiscountPercent { get; set; }
     /// <summary>VAT rate in percent: 20, 9 or 0.</summary>
     public decimal VatRate { get; set; } = 20;
+    /// <summary>Required legal category when the line uses the reduced 9% rate.</summary>
+    public ReducedVatCategory ReducedVatCategory { get; set; } = ReducedVatCategory.None;
     /// <summary>Revenue account for sales (e.g. 702, 703) or expense/asset account for purchases (e.g. 302, 602).</summary>
     public int AccountId { get; set; }
     public Account? Account { get; set; }
