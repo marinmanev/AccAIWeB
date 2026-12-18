@@ -40,6 +40,11 @@ public class FixedAsset
     public decimal SalvageValue { get; set; }
     public int UsefulLifeMonths { get; set; }
     public TaxCategory TaxCategory { get; set; } = TaxCategory.VII;
+    /// <summary>
+    /// True for a fully electric passenger car in category V. The 50% ceiling applies only
+    /// when the car was acquired on or after 1 January 2026 (ЗКПО art. 55(8), §16).
+    /// </summary>
+    public bool IsElectricVehicle { get; set; }
     /// <summary>Only for category VI, or a lower rate than the maximum. Percent per year.</summary>
     public decimal? TaxRateOverride { get; set; }
     /// <summary>Accumulated depreciation brought in from earlier software when the asset is registered mid-life.</summary>
