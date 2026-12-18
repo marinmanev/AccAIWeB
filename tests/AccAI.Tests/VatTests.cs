@@ -65,6 +65,26 @@ public class VatTests
         Assert.Equal(10m, figures.F19);
     }
 
+    [Theory]
+    [InlineData(2026, 51130)]
+    [InlineData(2027, 60000)]
+    [InlineData(2028, 70000)]
+    [InlineData(2029, 75000)]
+    public void NationalAnnualVatThresholdUsesTheYearSpecificStatutoryAmount(int year, decimal threshold)
+    {
+        Assert.Equal(threshold, VatTurnoverCalculator.ThresholdForYear(year));
+        var overview = VatTurnoverCalculator.Calculate(year, Array.Empty<Document>());
+        Assert.Equal(threshold, overview.NationalThreshold);
+    }
+
+    [Theory]
+    [InlineData(2025)]
+    [InlineData(2030)]
+    public void AnnualVatThresholdCalculatorRejectsYearsWithoutConfiguredLegalThreshold(int year)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => VatTurnoverCalculator.Calculate(year, Array.Empty<Document>()));
+    }
+
     [Fact]
     public void AnnualVatTurnoverCountsOnlyConfirmedIncludedItemsAndShowsReviewRange()
     {
