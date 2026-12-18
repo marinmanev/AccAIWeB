@@ -13,6 +13,11 @@ public class PayrollTests
         Assert.Equal(new DateOnly(2026, 4, 12), WorkCalendar.OrthodoxEaster(2026));
         Assert.Equal(new DateOnly(2025, 4, 20), WorkCalendar.OrthodoxEaster(2025));
         Assert.Equal(new DateOnly(2027, 5, 2), WorkCalendar.OrthodoxEaster(2027));
+        Assert.Contains(new DateOnly(2025, 12, 31), WorkCalendar.Holidays(2025)); // one-off euro changeover day
+        Assert.Contains(new DateOnly(2026, 1, 2), WorkCalendar.Holidays(2026));  // one-off euro changeover day
+        Assert.False(WorkCalendar.IsWorkingDay(new DateOnly(2025, 12, 31)));
+        Assert.False(WorkCalendar.IsWorkingDay(new DateOnly(2026, 1, 2)));
+        Assert.True(WorkCalendar.IsWorkingDay(new DateOnly(2026, 1, 5)));
         var h = WorkCalendar.Holidays(2026);
         Assert.Contains(new DateOnly(2026, 4, 10), h);  // Good Friday
         Assert.Contains(new DateOnly(2026, 4, 13), h);  // Easter Monday
