@@ -43,7 +43,7 @@ public class PayrollTests
         var sick = new Absence { Type = AbsenceType.SickLeave, From = new DateOnly(2026, 3, 9), To = new DateOnly(2026, 3, 13) };
         var leave = new Absence { Type = AbsenceType.PaidLeave, From = new DateOnly(2026, 3, 16), To = new DateOnly(2026, 3, 17) };
         var p = PayrollCalculator.Calculate(Emp(), Company(), 2026, 3, new[] { sick, leave });
-        Assert.Equal((15, 2, 3, 2), (p.DaysWorked, p.SickDaysEmployer, p.SickDaysNoi, p.PaidLeaveDays));
+        Assert.Equal((14, 2, 3, 2), (p.DaysWorked, p.SickDaysEmployer, p.SickDaysNoi, p.PaidLeaveDays));
         var daily = 2000m / 21 * 1.036m;
         Assert.Equal(decimal.Round(daily * 2 * 0.7m, 2), p.SickPay);
         Assert.Equal(decimal.Round(daily * 2, 2), p.LeavePay);
