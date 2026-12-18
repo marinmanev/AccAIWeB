@@ -157,6 +157,58 @@ public class DocumentTests
     }
 
     [Fact]
+    public async Task IntraCommunitySupplyInvoiceMayBeIssuedUntilFifteenthOfFollowingMonth()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var customer = await t.Contacts.SaveAsync(new Contact
+        {
+            CompanyId = t.Company.Id, Name = "Muster GmbH", Country = "DE", VatNumber = "DE123456789",
+            IsCustomer = true,
+        });
+        var doc = await Sale(t, customer, 100m, 0m);
+        doc.VatTreatment = VatTreatment.IntraEuSupply;
+        doc.VatExemptionReason = "чл. 53, ал. 1 ЗДДС";
+        doc.IssueDate = new DateOnly(2026, 4, 15);
+
+        await t.Documents.SaveDraftAsync(doc);
+        await t.Documents.PostAsync(doc.Id);
+
+        Assert.Equal(DocumentStatus.Posted, doc.Status);
+    }
+
+    [Fact]
+    public async Task IntraCommunitySupplyInvoiceAfterFifteenthOfFollowingMonthIsRejected()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var customer = await t.Contacts.SaveAsync(new Contact
+        {
+            CompanyId = t.Company.Id, Name = "Muster GmbH", Country = "DE", VatNumber = "DE123456789",
+            IsCustomer = true,
+        });
+        var doc = await Sale(t, customer, 100m, 0m);
+        doc.VatTreatment = VatTreatment.IntraEuSupply;
+        doc.VatExemptionReason = "чл. 53, ал. 1 ЗДДС";
+        doc.IssueDate = new DateOnly(2026, 4, 16);
+        await t.Documents.SaveDraftAsync(doc);
+
+        var error = await Assert.ThrowsAsync<ValidationFailedException>(() => t.Documents.PostAsync(doc.Id));
+        Assert.Contains(error.Errors, x => x.Contains("15-о число"));
+    }
+
+    [Fact]
+    public async Task DomesticSalesInvoiceKeepsTheGeneralFiveDayDeadline()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var customer = await t.AddContactAsync();
+        var doc = await Sale(t, customer, 100m, 20m);
+        doc.IssueDate = doc.TaxEventDate.AddDays(6);
+        await t.Documents.SaveDraftAsync(doc);
+
+        var error = await Assert.ThrowsAsync<ValidationFailedException>(() => t.Documents.PostAsync(doc.Id));
+        Assert.Contains(error.Errors, x => x.Contains("до 5 дни"));
+    }
+
+    [Fact]
     public async Task DuplicateSupplierInvoiceIsRejected()
     {
         await using var t = await TestDb.CreateAsync();
