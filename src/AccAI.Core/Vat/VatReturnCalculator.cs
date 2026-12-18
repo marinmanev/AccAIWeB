@@ -83,7 +83,8 @@ public static class VatReturnCalculator
             F43 = purchases.Sum(r => r.AnnualAdjustment),
             Coefficient = coefficient,
         };
-        f.F01 = f.F11 + f.F12 + f.F13 + f.F14 + f.F15 + f.F16 + f.F17 + f.F18 + f.F19;
+        // 01-01 is controlled against 02-10 of the sales ledger; use its statutory column formula.
+        f.F01 = sales.Sum(r => r.TotalBase);
         f.F20 = f.F21 + f.F22 + f.F23 + f.F24;
         f.F40 = f.F41 + DocumentCalculator.Round(f.F42 * coefficient) + f.F43;
         f.F50 = Math.Max(f.F20 - f.F40, 0);
