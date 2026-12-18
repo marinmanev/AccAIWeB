@@ -69,7 +69,7 @@ public class Absence
     /// Verified full months of sickness-and-maternity insurance service as at the start of the
     /// continuous sick-leave episode. Enter from the person's insurance record, not general work seniority.
     /// </summary>
-    public int? SicknessInsuranceServiceMonthsAtStart { get; set; }
+    public decimal? SicknessInsuranceServiceMonthsAtStart { get; set; }
     public string? Note { get; set; }
 }
 
