@@ -26,7 +26,6 @@ public class AccountEndpointSecurityTests
     [Theory]
     [InlineData("https://example.com")]
     [InlineData("http://example.com")]
-    [InlineData("person@example.com")]
     [InlineData("person@example")]
     [InlineData("")]
     public void Rejects_invalid_email_addresses(string email)
