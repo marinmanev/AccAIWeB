@@ -59,6 +59,26 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         var errors = new List<string>();
         if (a.EmployeeId == 0) errors.Add("Изберете служител.");
         if (a.To < a.From) errors.Add("Крайната дата е преди началната.");
+        if (a.Type == AbsenceType.SickLeave)
+        {
+            if (!Enum.IsDefined(typeof(SickLeaveReason), a.SickLeaveReason))
+                errors.Add("Изберете валидна причина за болничния.");
+            if (a.SicknessInsuranceServiceMonthsAtStart is < 0 or > 600)
+                errors.Add("Осигурителният стаж за общо заболяване и майчинство трябва да е от 0 до 600 месеца.");
+            if (a.SickLeaveReason == SickLeaveReason.GeneralIllness && a.SicknessInsuranceServiceMonthsAtStart is null && a.EmployeeId != 0)
+            {
+                var employee = await db.Set<Employee>().SingleAsync(e => e.Id == a.EmployeeId);
+                var birthDate = BulgarianIds.BirthDateFromEgn(employee.Egn);
+                var isMinor = birthDate is { } dob && dob.AddYears(18) > a.From;
+                if (!isMinor)
+                    errors.Add("За болничен поради общо заболяване въведете потвърдените от осигурителната история месеци стаж към началото на болничната поредица.");
+            }
+        }
+        else
+        {
+            a.SickLeaveReason = SickLeaveReason.GeneralIllness;
+            a.SicknessInsuranceServiceMonthsAtStart = null;
+        }
         if (await db.Set<Absence>().AnyAsync(x => x.Id != a.Id && x.EmployeeId == a.EmployeeId && x.From <= a.To && x.To >= a.From))
             errors.Add("Отсъствието се застъпва с друго отсъствие на служителя.");
         if (await IsMonthPostedAsync(a.EmployeeId, a.From, a.To))
@@ -134,15 +154,6 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         var run = await RunAsync(companyId, year, month);
         if (run is { Status: PayrollStatus.Posted })
             throw new ValidationFailedException(new[] { "Заплатите за месеца са осчетоводени. Сторнирайте ги, за да ги преизчислите." });
-        if (run is null)
-        {
-            run = new PayrollRun { CompanyId = companyId, Year = year, Month = month };
-            db.Add(run);
-        }
-        // Keep bonuses typed on the previous draft unless new ones are given.
-        var keep = run.Payslips.ToDictionary(p => p.EmployeeId, p => p.Bonus);
-        db.RemoveRange(run.Payslips);
-        run.Payslips.Clear();
 
         var start = new DateOnly(year, month, 1);
         var end = start.AddMonths(1).AddDays(-1);
@@ -154,10 +165,24 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
             .Where(a => a.Employee!.CompanyId == companyId && a.From <= end &&
                         (a.To >= start || a.Type == AbsenceType.SickLeave))
             .ToListAsync();
+
+        // Validate before mutating an existing draft. A failed eligibility check must not delete its payslips.
+        foreach (var e in employees)
+            ValidateSickLeaveEligibility(e, absences.Where(a => a.EmployeeId == e.Id).ToList(), start, end);
+
         var history = await db.Set<PayrollRun>().Include(r => r.Payslips)
             .Where(r => r.CompanyId == companyId && r.Status == PayrollStatus.Posted &&
                         (r.Year < year || (r.Year == year && r.Month < month)))
             .OrderBy(r => r.Year).ThenBy(r => r.Month).ToListAsync();
+
+        var keep = run?.Payslips.ToDictionary(p => p.EmployeeId, p => p.Bonus) ?? new Dictionary<int, decimal>();
+        if (run is null)
+        {
+            run = new PayrollRun { CompanyId = companyId, Year = year, Month = month };
+            db.Add(run);
+        }
+        db.RemoveRange(run.Payslips);
+        run.Payslips.Clear();
 
         foreach (var e in employees.OrderBy(e => e.LastName))
         {
@@ -174,6 +199,51 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
     }
 
     /// <summary>
+    /// Requires verified insurance service for general-illness episodes. Six months are not required
+    /// for persons under 18 or for work accidents / occupational diseases.
+    /// </summary>
+    private static void ValidateSickLeaveEligibility(Employee employee, IReadOnlyCollection<Absence> absences, DateOnly monthStart, DateOnly monthEnd)
+    {
+        var errors = new List<string>();
+        var birthDate = BulgarianIds.BirthDateFromEgn(employee.Egn);
+        var isMinorAt = (DateOnly date) => birthDate is { } dob && dob.AddYears(18) > date;
+
+        foreach (var episode in PayrollCalculator.SickEpisodes(absences).Where(e => e.From <= monthEnd && e.To >= monthStart))
+        {
+            var first = absences.Where(a => a.Type == AbsenceType.SickLeave && a.From == episode.From)
+                .OrderBy(a => a.Id).FirstOrDefault();
+            if (first is null || first.SickLeaveReason != SickLeaveReason.GeneralIllness || isMinorAt(episode.From))
+                continue;
+
+            if (first.SicknessInsuranceServiceMonthsAtStart is null)
+            {
+                errors.Add($"{employee.FullName}: липсва потвърден осигурителен стаж за общо заболяване и майчинство към началото на болничния.");
+            }
+            else if (first.SicknessInsuranceServiceMonthsAtStart < 6)
+            {
+                errors.Add($"{employee.FullName}: стажът за общо заболяване и майчинство е под 6 месеца. Автоматичното третиране на дните и придобиване на право в хода на болничния не се поддържат; проверете осигурителната история и коригирайте данните преди изчисление.");
+            }
+        }
+
+        if (errors.Count > 0) throw new ValidationFailedException(errors);
+    }
+
+    private async Task EnsureSickLeaveEligibilityAsync(int companyId, int year, int month)
+    {
+        var start = new DateOnly(year, month, 1);
+        var end = start.AddMonths(1).AddDays(-1);
+        var employees = await db.Set<Employee>()
+            .Where(e => e.CompanyId == companyId && e.StartDate <= end && (e.EndDate == null || e.EndDate >= start))
+            .ToListAsync();
+        var absences = await db.Set<Absence>()
+            .Where(a => a.Employee!.CompanyId == companyId && a.From <= end &&
+                        (a.To >= start || a.Type == AbsenceType.SickLeave))
+            .ToListAsync();
+        foreach (var employee in employees)
+            ValidateSickLeaveEligibility(employee, absences.Where(a => a.EmployeeId == employee.Id).ToList(), start, end);
+    }
+
+    /// <summary>
     /// Posts the month: Dt 604 / Ct 421 gross; Dt 421 / Ct 4611, 4612, 4613, 454 for the employees' contributions and tax;
     /// Dt 605 / Ct 4611, 4612, 4613 for the employer's contributions.
     /// </summary>
@@ -182,6 +252,7 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         var period = await db.Set<PayrollRun>().Where(r => r.Id == runId)
             .Select(r => new { r.CompanyId, r.Year, r.Month }).SingleAsync();
         await EnsureUnpaidLeaveHealthDataAsync(period.CompanyId, period.Year, period.Month);
+        await EnsureSickLeaveEligibilityAsync(period.CompanyId, period.Year, period.Month);
         await using var tx = await db.Database.BeginTransactionAsync();
         var run = await db.Set<PayrollRun>().Include(r => r.Payslips).SingleAsync(r => r.Id == runId);
         if (run.Status == PayrollStatus.Posted) throw new ValidationFailedException(new[] { "Заплатите вече са осчетоводени." });
@@ -392,6 +463,7 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
     {
         var company = await db.Companies.SingleAsync(c => c.Id == companyId);
         await EnsureUnpaidLeaveHealthDataAsync(companyId, year, month);
+        await EnsureSickLeaveEligibilityAsync(companyId, year, month);
         var run = await RunAsync(companyId, year, month) ?? throw new ValidationFailedException(new[] { "Няма изчислени заплати за месеца." });
 
         var errors = new List<string>();
