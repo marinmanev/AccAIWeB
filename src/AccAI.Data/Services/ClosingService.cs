@@ -9,7 +9,8 @@ public sealed record YearEndInputs(decimal OtherIncreases = 0, decimal OtherDecr
 
 public sealed record TaxLossRegisterRow(
     int Id, int OriginYear, decimal OriginalAmount, decimal UsedAmount,
-    decimal RemainingAmount, bool GeneratedBySystem, string? Note);
+    decimal RemainingAmount, int LastEligibleYear, bool EligibleForSelectedYear,
+    bool GeneratedBySystem, string? Note);
 
 /// <summary>Year-end closing (годишно приключване), corporate tax and the annual financial statements.</summary>
 public class ClosingService(AccAIDbContext db, LedgerService ledger)
@@ -38,7 +39,7 @@ public class ClosingService(AccAIDbContext db, LedgerService ledger)
         return (balance, income);
     }
 
-    public async Task<List<TaxLossRegisterRow>> TaxLossesAsync(int companyId)
+    public async Task<List<TaxLossRegisterRow>> TaxLossesAsync(int companyId, int? taxYear = null)
     {
         var entries = await db.TaxLossCarryForwards.Where(x => x.CompanyId == companyId)
             .OrderBy(x => x.OriginYear).ToListAsync();
@@ -52,8 +53,12 @@ public class ClosingService(AccAIDbContext db, LedgerService ledger)
         return entries.Select(x =>
         {
             var applied = used.GetValueOrDefault(x.Id);
+            var lastYear = TaxLossCalculator.LastEligibleYear(x.OriginYear);
+            var forYear = taxYear ?? DateTime.Today.Year;
             return new TaxLossRegisterRow(x.Id, x.OriginYear, x.Amount, applied,
-                Math.Max(x.Amount - applied, 0), x.GeneratedBySystem, x.Note);
+                Math.Max(x.Amount - applied, 0), lastYear,
+                Math.Max(x.Amount - applied, 0) > 0 && TaxLossCalculator.IsEligibleForYear(forYear, x.OriginYear),
+                x.GeneratedBySystem, x.Note);
         }).ToList();
     }
 
