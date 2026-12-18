@@ -12,8 +12,22 @@ public static class DocumentValidator
 
         if (doc.ContactId == 0) errors.Add("Изберете контрагент.");
         if (doc.Lines.Count == 0) errors.Add("Документът няма редове.");
-        if (doc.Direction == DocumentDirection.Sale && doc.IssueDate > doc.TaxEventDate.AddDays(5))
-            errors.Add("Фактурата трябва да се издаде до 5 дни от данъчното събитие (чл. 113, ал. 4 ЗДДС).");
+        if (doc.Direction == DocumentDirection.Sale)
+        {
+            if (doc.VatTreatment == VatTreatment.IntraEuSupply)
+            {
+                // ЗДДС art. 113(5): for intra-Community supplies, including advance payments,
+                // the invoice deadline is the 15th of the month after the tax event month.
+                var intraEuDeadline = new DateOnly(doc.TaxEventDate.Year, doc.TaxEventDate.Month, 1)
+                    .AddMonths(1).AddDays(14);
+                if (doc.IssueDate > intraEuDeadline)
+                    errors.Add($"При вътреобщностна доставка фактурата се издава най-късно до 15-о число на следващия месец ({intraEuDeadline:dd.MM.yyyy}) по чл. 113, ал. 5 ЗДДС.");
+            }
+            else if (doc.IssueDate > doc.TaxEventDate.AddDays(5))
+            {
+                errors.Add("Фактурата трябва да се издаде до 5 дни от данъчното събитие (чл. 113, ал. 4 ЗДДС).");
+            }
+        }
 
         if (doc.Type is DocumentType.CreditNote or DocumentType.DebitNote && doc.RelatedDocumentId is null)
             errors.Add("Известието трябва да е към фактура.");
