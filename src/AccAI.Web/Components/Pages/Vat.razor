@@ -21,6 +21,11 @@
     }
 </div>
 
+@if (!string.IsNullOrWhiteSpace(_turnoverNotice))
+{
+    <p class="notice warn">@_turnoverNotice</p>
+}
+
 @if (_turnover != null)
 {
     var t = _turnover;
@@ -214,6 +219,7 @@
 
     private VatPeriodData? _data;
     private VatTurnoverOverview? _turnover;
+    private string? _turnoverNotice;
     private DateOnly _turnoverDate = DateOnly.FromDateTime(DateTime.Today);
     private decimal _turnoverAmount;
     private string _turnoverDescription = "", _turnoverLegalBasis = "", _turnoverEvidence = "";
@@ -235,12 +241,31 @@
 
     protected override async Task LoadAsync()
     {
+        // Keep the monthly VAT return usable even for historical years or years
+        // whose future statutory threshold has not yet been configured.
         await TryAsync(async () =>
         {
             var p = Period;
             _data = await S.Run(s => s.Vat.PrepareAsync(S.CompanyId, p, _coefficient));
-            _turnover = await S.Run(s => s.Vat.AnnualTurnoverAsync(S.CompanyId, _year));
         });
+
+        _turnover = null;
+        _turnoverNotice = null;
+        if (_year is >= 2026 and <= 2029)
+        {
+            await TryAsync(async () =>
+            {
+                _turnover = await S.Run(s => s.Vat.AnnualTurnoverAsync(S.CompanyId, _year));
+            });
+        }
+        else if (_year == 2025)
+        {
+            _turnoverNotice = "Мониторът за 2025 г. не замества преходната проверка по стария 12-месечен режим и специалните правила към 01.01.2026 г. Използвайте отделна счетоводна проверка.";
+        }
+        else
+        {
+            _turnoverNotice = "За тази година националният праг не е конфигуриран в AccAI. Обновете прага по действащия ЗДДС; месечната ДДС справка продължава да работи.";
+        }
     }
 
     public static string VatTurnoverDecisionText(VatTurnoverDecision decision) => decision switch
