@@ -43,7 +43,7 @@
             @if (_form.TaxCategory == TaxCategory.V)
             {
                 <label><input type="checkbox" @bind="_form.IsElectricVehicle" /> Електрически автомобил</label>
-                @if (_form.IsElectricVehicle)
+                @if (_form.IsElectricVehicle && _form.AcquisitionDate >= new DateOnly(2026, 1, 1))
                 {
                     <p class="muted small">За автомобил, придобит от 01.01.2026 г., максималната данъчна норма е 50% годишно (чл. 55, ал. 8 ЗКПО).</p>
                 }
