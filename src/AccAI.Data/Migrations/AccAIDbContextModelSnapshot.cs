@@ -376,6 +376,12 @@ namespace AccAI.Data.Migrations
                     b.Property<int>("VatTreatment")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("VatTurnoverNote")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("VatTurnoverOverride")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int?>("WarehouseId")
                         .HasColumnType("INTEGER");
 
@@ -1171,6 +1177,41 @@ namespace AccAI.Data.Migrations
                     b.HasIndex("CompanyId", "Year");
 
                     b.ToTable("TaxResearchDevelopmentExpenses");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.VatTurnoverAdjustment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EvidenceReference")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LegalBasis")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Decision")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "Date");
+
+                    b.ToTable("VatTurnoverAdjustments");
                 });
 
             modelBuilder.Entity("AccAI.Core.Entities.User", b =>
