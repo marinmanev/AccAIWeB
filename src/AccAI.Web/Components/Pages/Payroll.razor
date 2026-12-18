@@ -79,18 +79,35 @@ else if (_tab == 2)
             <label>Вид<select @bind="_absType">@foreach (var t in Enum.GetValues<AbsenceType>()) { <option value="@t">@AbsenceText(t)</option> }</select></label>
             <label>От<input type="date" @bind="_absFrom" /></label>
             <label>До<input type="date" @bind="_absTo" /></label>
+            @if (_absType == AbsenceType.SickLeave)
+            {
+                <label>Причина за болничния
+                    <select @bind="_sickLeaveReason">
+                        @foreach (var reason in Enum.GetValues<SickLeaveReason>()) { <option value="@reason">@SickLeaveReasonText(reason)</option> }
+                    </select>
+                </label>
+                @if (_sickLeaveReason == SickLeaveReason.GeneralIllness)
+                {
+                    <label>Осигурителен стаж към началото (месеци)
+                        <input type="number" min="0" max="600" @bind="_sicknessInsuranceMonthsAtStart" />
+                    </label>
+                    <span class="muted small">Въведете потвърдените месеци осигурителен стаж за общо заболяване и майчинство от справката в НОИ. Общият трудов стаж не е равнозначен.</span>
+                }
+            }
             <button class="primary" disabled="@Busy" @onclick="AddAbsenceAsync">Добави</button>
             <button disabled="@(_selectedAbsence == null || Busy)" @onclick="DeleteAbsenceAsync">Изтрий избраното</button>
         </div>
     }
     <div style="display:grid; grid-template-columns: 2fr 1fr; gap:16px; align-items:start">
         <table class="grid">
-            <thead><tr><th>Служител</th><th>Вид</th><th>От</th><th>До</th></tr></thead>
+            <thead><tr><th>Служител</th><th>Вид</th><th>Причина / стаж</th><th>От</th><th>До</th></tr></thead>
             <tbody>
                 @foreach (var a in _absences)
                 {
                     <tr class="clickable @(a == _selectedAbsence ? "selected" : "")" @onclick="() => _selectedAbsence = a">
-                        <td>@a.Employee?.FullName</td><td>@AbsenceText(a.Type)</td><td>@Date(a.From)</td><td>@Date(a.To)</td></tr>
+                        <td>@a.Employee?.FullName</td><td>@AbsenceText(a.Type)</td>
+                        <td>@(a.Type == AbsenceType.SickLeave ? $"{SickLeaveReasonText(a.SickLeaveReason)} · {(a.SicknessInsuranceServiceMonthsAtStart?.ToString() ?? "няма данни")} м." : "—")</td>
+                        <td>@Date(a.From)</td><td>@Date(a.To)</td></tr>
                 }
             </tbody>
         </table>
@@ -178,6 +195,8 @@ else
     private List<D6Row> _d6 = [];
     private int _absEmployee;
     private AbsenceType _absType = AbsenceType.PaidLeave;
+    private SickLeaveReason _sickLeaveReason = SickLeaveReason.GeneralIllness;
+    private int? _sicknessInsuranceMonthsAtStart;
     private DateOnly _absFrom = DateOnly.FromDateTime(DateTime.Today), _absTo = DateOnly.FromDateTime(DateTime.Today);
 
     public static string AbsenceText(AbsenceType t) => t switch
@@ -186,6 +205,14 @@ else
         AbsenceType.UnpaidLeave => "Неплатен отпуск",
         AbsenceType.SickLeave => "Болничен",
         _ => "Майчинство / отглеждане на дете",
+    };
+
+    public static string SickLeaveReasonText(SickLeaveReason reason) => reason switch
+    {
+        SickLeaveReason.GeneralIllness => "Общо заболяване",
+        SickLeaveReason.WorkAccident => "Трудова злополука",
+        SickLeaveReason.OccupationalDisease => "Професионална болест",
+        _ => "Неизвестна причина",
     };
 
     private static Employee CopyEmployee(Employee e) => new()
@@ -292,7 +319,12 @@ else
 
     private async Task AddAbsenceAsync()
     {
-        var a = new Absence { EmployeeId = _absEmployee, Type = _absType, From = _absFrom, To = _absTo };
+        var a = new Absence
+        {
+            EmployeeId = _absEmployee, Type = _absType, From = _absFrom, To = _absTo,
+            SickLeaveReason = _sickLeaveReason,
+            SicknessInsuranceServiceMonthsAtStart = _sicknessInsuranceMonthsAtStart,
+        };
         if (await TryAsync(async () => { S.RequireEdit(); await S.Run(s => s.Payroll.SaveAbsenceAsync(a)); }, "Отсъствието е добавено.")) await LoadAsync();
     }
 
