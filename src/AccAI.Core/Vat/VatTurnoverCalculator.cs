@@ -47,7 +47,21 @@ public sealed record VatTurnoverOverview(
 /// </summary>
 public static class VatTurnoverCalculator
 {
-    public const decimal NationalThreshold = 51130m;
+    public const decimal NationalThreshold2026 = 51130m;
+
+    /// <summary>
+    /// National annual turnover thresholds under the amendment promulgated in State Gazette
+    /// No. 110 of 8 December 2026. Years beyond 2029 require an updated statutory value.
+    /// </summary>
+    public static decimal ThresholdForYear(int year) => year switch
+    {
+        2026 => NationalThreshold2026,
+        2027 => 60000m,
+        2028 => 70000m,
+        2029 => 75000m,
+        _ => throw new ArgumentOutOfRangeException(nameof(year),
+            "The annual VAT threshold is configured only for 2026–2029; update it against the current ZDDS before using another year."),
+    };
 
     public static (VatTurnoverDecision Decision, string Reason) Classify(Document document)
     {
@@ -94,7 +108,7 @@ public static class VatTurnoverCalculator
 
     public static VatTurnoverOverview Calculate(int year, IEnumerable<Document> documents, IEnumerable<VatTurnoverAdjustment>? adjustments = null)
     {
-        if (year < 2000) throw new ArgumentOutOfRangeException(nameof(year));
+        var nationalThreshold = ThresholdForYear(year);
         var events = new List<VatTurnoverEvent>();
         var start = new DateOnly(year, 1, 1);
         var end = new DateOnly(year, 12, 31);
@@ -169,19 +183,20 @@ public static class VatTurnoverCalculator
                     break;
             }
 
-            if (confirmedDate is null && included > NationalThreshold)
+            if (confirmedDate is null && included > nationalThreshold)
                 confirmedDate = item.Date;
-            if (potentialDate is null && upper > NationalThreshold)
+            if (potentialDate is null && upper > nationalThreshold)
                 potentialDate = item.Date;
         }
 
         var review = ordered.Where(x => x.Decision == VatTurnoverDecision.RequiresReview).ToList();
-        var reviewAmount = review.Sum(x => x.Amount);
+        // Gross value requiring review; negative reversals must not hide unresolved positive items.
+        var reviewAmount = review.Sum(x => Math.Abs(x.Amount));
         var effective = confirmedDate?.AddDays(1);
         var deadline = confirmedDate?.AddDays(7);
 
         return new VatTurnoverOverview(
-            year, NationalThreshold, included, lower, upper, reviewAmount, review.Count,
+            year, nationalThreshold, included, lower, upper, reviewAmount, review.Count,
             confirmedDate, potentialDate, effective, deadline, ordered);
     }
 
