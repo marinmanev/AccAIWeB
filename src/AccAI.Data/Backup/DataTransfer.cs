@@ -48,6 +48,8 @@ public static class DataTransfer
             ("ExpenseAccountId", "Accounts"), ("DisposalEntryId", "JournalEntries")]),
         ("DepreciationRuns", [("CompanyId", "Companies"), ("JournalEntryId", "JournalEntries")]),
         ("VatReturns", [("CompanyId", "Companies")]),
+        ("TaxLossCarryForwards", [("CompanyId", "Companies")]),
+        ("TaxLossApplications", [("CompanyId", "Companies"), ("TaxLossCarryForwardId", "TaxLossCarryForwards")]),
         ("PayrollRuns", [("CompanyId", "Companies"), ("JournalEntryId", "JournalEntries")]),
         ("Payslips", [("PayrollRunId", "PayrollRuns"), ("EmployeeId", "Employees")]),
         ("AuditLog", [("CompanyId", "Companies")]),
