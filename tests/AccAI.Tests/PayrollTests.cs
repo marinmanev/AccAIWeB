@@ -38,7 +38,7 @@ public class PayrollTests
     }
 
     [Fact]
-    public void SickLeavePaysFirstTwoWorkingDaysByEmployerWithoutContributions()
+    public void SickLeavePaysFirstTwoWorkingDaysByEmployerAndIncludesPayInInsurableIncome()
     {
         var sick = new Absence { Type = AbsenceType.SickLeave, From = new DateOnly(2026, 3, 9), To = new DateOnly(2026, 3, 13) };
         var leave = new Absence { Type = AbsenceType.PaidLeave, From = new DateOnly(2026, 3, 16), To = new DateOnly(2026, 3, 17) };
@@ -47,7 +47,7 @@ public class PayrollTests
         var daily = 2000m / 21 * 1.036m;
         Assert.Equal(decimal.Round(daily * 2 * 0.7m, 2), p.SickPay);
         Assert.Equal(decimal.Round(daily * 2, 2), p.LeavePay);
-        Assert.Equal(p.Gross - p.SickPay, p.InsurableIncome);
+        Assert.Equal(p.Gross, p.InsurableIncome);
     }
 
     [Fact]
