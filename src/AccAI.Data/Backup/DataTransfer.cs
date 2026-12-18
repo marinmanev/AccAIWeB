@@ -52,6 +52,8 @@ public static class DataTransfer
         ("TaxLossCarryForwards", [("CompanyId", "Companies")]),
         ("TaxLossApplications", [("CompanyId", "Companies"), ("TaxLossCarryForwardId", "TaxLossCarryForwards")]),
         ("TaxResearchDevelopmentExpenses", [("CompanyId", "Companies")]),
+        ("TaxDifferences", [("CompanyId", "Companies")]),
+        ("TaxDifferenceReversals", [("CompanyId", "Companies"), ("TaxDifferenceId", "TaxDifferences")]),
         ("PayrollRuns", [("CompanyId", "Companies"), ("JournalEntryId", "JournalEntries")]),
         ("Payslips", [("PayrollRunId", "PayrollRuns"), ("EmployeeId", "Employees")]),
         ("AuditLog", [("CompanyId", "Companies")]),
