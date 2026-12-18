@@ -52,18 +52,22 @@ public static class TaxLossCalculator
         return new TaxLossCarryForwardResult(profit, available, limit, deducted, profit - deducted, usages);
     }
 
-    private static bool IsEligible(int taxYear, int originYear)
+    /// <summary>Last tax year available under the rules and the 2026 transitional provision.</summary>
+    public static int LastEligibleYear(int originYear) =>
+        originYear <= 2020 ? originYear + 5 : originYear + 10;
+
+    public static bool IsEligibleForYear(int taxYear, int originYear)
     {
-        if (taxYear <= 2026)
-            return taxYear - originYear <= 5;
+        if (originYear >= taxYear) return false;
+        if (taxYear <= 2026) return taxYear <= originYear + 5;
 
-        // A pre-2027 loss can enter the transitional ten-year period only if it was still
-        // eligible under the former five-year rule on 31.12.2026 (origin year 2021–2026).
-        if (originYear <= 2026)
-            return originYear >= 2021 && taxYear - originYear <= 10;
-
-        return taxYear - originYear <= 10;
+        // §48 extends only the losses still within the former five-year window at 31.12.2026.
+        if (originYear <= 2026 && originYear < 2021) return false;
+        return taxYear <= LastEligibleYear(originYear);
     }
+
+    private static bool IsEligible(int taxYear, int originYear) =>
+        IsEligibleForYear(taxYear, originYear);
 
     private static decimal DocumentRound(decimal value) =>
         decimal.Round(value, 2, MidpointRounding.AwayFromZero);
