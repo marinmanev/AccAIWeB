@@ -193,8 +193,20 @@ public class ClosingTests
         var svc = new ClosingService(t.Db, t.Ledger);
         await svc.SaveTaxLossAsync(new TaxLossCarryForward
         {
+            CompanyId = t.Company.Id, OriginYear = 2020, Amount = 100m, Note = "Истекла загуба за проверка",
+        });
+        await svc.SaveTaxLossAsync(new TaxLossCarryForward
+        {
             CompanyId = t.Company.Id, OriginYear = 2022, Amount = 800m, Note = "Начално салдо от декларация",
         });
+
+        var yearRegister = await svc.TaxLossesAsync(t.Company.Id, 2026);
+        var expired = Assert.Single(yearRegister.Where(x => x.OriginYear == 2020));
+        Assert.Equal(2025, expired.LastEligibleYear);
+        Assert.False(expired.EligibleForSelectedYear);
+        var eligible = Assert.Single(yearRegister.Where(x => x.OriginYear == 2022));
+        Assert.Equal(2032, eligible.LastEligibleYear);
+        Assert.True(eligible.EligibleForSelectedYear);
 
         var preview = await svc.TaxAsync(t.Company.Id, 2026, new YearEndInputs());
         Assert.Equal(600m, preview.TaxResult);
@@ -202,14 +214,16 @@ public class ClosingTests
         Assert.Equal(0m, preview.TaxableProfit);
 
         await svc.CloseYearAsync(t.Company.Id, 2026, new YearEndInputs());
-        var register = await svc.TaxLossesAsync(t.Company.Id);
-        Assert.Equal(200m, Assert.Single(register).RemainingAmount);
+        var register = await svc.TaxLossesAsync(t.Company.Id, 2026);
+        Assert.Equal(100m, Assert.Single(register.Where(x => x.OriginYear == 2020)).RemainingAmount);
+        Assert.Equal(200m, Assert.Single(register.Where(x => x.OriginYear == 2022)).RemainingAmount);
         var used = Assert.Single(await t.Db.TaxLossApplications.ToListAsync());
         Assert.Equal((2026, 600m), (used.Year, used.Amount));
 
         await svc.ReopenYearAsync(t.Company.Id, 2026);
-        register = await svc.TaxLossesAsync(t.Company.Id);
-        Assert.Equal(800m, Assert.Single(register).RemainingAmount);
+        register = await svc.TaxLossesAsync(t.Company.Id, 2026);
+        Assert.Equal(100m, Assert.Single(register.Where(x => x.OriginYear == 2020)).RemainingAmount);
+        Assert.Equal(800m, Assert.Single(register.Where(x => x.OriginYear == 2022)).RemainingAmount);
         Assert.Empty(await t.Db.TaxLossApplications.ToListAsync());
     }
 
