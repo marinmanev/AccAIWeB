@@ -20,8 +20,13 @@ public static class DepreciationCalculator
         _ => 0,
     };
 
+    public static decimal MaxTaxRate(FixedAsset a) =>
+        a.TaxCategory == TaxCategory.V && a.IsElectricVehicle && a.AcquisitionDate >= new DateOnly(2026, 1, 1)
+            ? 50m
+            : MaxTaxRate(a.TaxCategory);
+
     public static decimal TaxRate(FixedAsset a) =>
-        a.TaxRateOverride is { } r ? Math.Min(r, MaxTaxRate(a.TaxCategory)) : MaxTaxRate(a.TaxCategory);
+        a.TaxRateOverride is { } r ? Math.Min(r, MaxTaxRate(a)) : MaxTaxRate(a);
 
     public static DateOnly FirstMonth(FixedAsset a)
     {
