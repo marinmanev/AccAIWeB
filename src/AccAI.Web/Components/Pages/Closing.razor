@@ -1,6 +1,7 @@
 @page "/closing"
 @inherits AppPage
 @using AccAI.Core.Closing
+@using AccAI.Core.Entities
 @using AccAI.Printing
 <PageTitle>Годишно приключване · AccAI</PageTitle>
 <h1>Годишно приключване и финансов отчет</h1>
@@ -15,7 +16,6 @@
     <div class="toolbar" style="margin-top:6px">
         <label>Други увеличения<input type="number" step="0.01" @bind="_increases" style="width:120px" /></label>
         <label>Други намаления<input type="number" step="0.01" @bind="_decreases" style="width:120px" /></label>
-        <label>Пренесени данъчни загуби<input type="number" step="0.01" @bind="_losses" style="width:120px" /></label>
         <button @onclick="TaxAsync">Изчисли данъка</button>
         @if (S.CanEdit)
         {
@@ -24,6 +24,46 @@
         }
     </div>
     <p>@_status</p>
+    <h3>Регистър на пренесените данъчни загуби</h3>
+    <p class="muted small">Въведете начални салда от предходни данъчни декларации. Загубите, формирани при приключване в AccAI, се добавят автоматично. Приспадането е по години на възникване, от най-старата загуба към най-новата.</p>
+    @if (S.CanEdit)
+    {
+        <div class="toolbar">
+            <label>Година на възникване
+                <input type="number" min="2000" max="@(DateTime.Today.Year - 1)" @bind="_lossOriginYear" style="width:100px" />
+            </label>
+            <label>Първоначален размер
+                <input type="number" min="0.01" step="0.01" @bind="_lossAmount" style="width:140px" />
+            </label>
+            <label>Основание / източник
+                <input @bind="_lossNote" style="width:220px" />
+            </label>
+            <button class="primary" disabled="@Busy" @onclick="AddLossAsync">Добави загуба</button>
+        </div>
+    }
+    <div class="table-wrap">
+        <table class="grid">
+            <thead><tr><th>Година</th><th class="num">Първоначална сума</th><th class="num">Използвана</th><th class="num">Остатък</th><th>Източник</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var loss in _losses)
+                {
+                    <tr>
+                        <td>@loss.OriginYear</td>
+                        <td class="num">@Money(loss.OriginalAmount)</td>
+                        <td class="num">@Money(loss.UsedAmount)</td>
+                        <td class="num">@Money(loss.RemainingAmount)</td>
+                        <td>@(loss.GeneratedBySystem ? "Автоматично" : (loss.Note ?? "Ръчно въведена"))</td>
+                        <td>
+                            @if (S.CanEdit && !loss.GeneratedBySystem && loss.UsedAmount == 0)
+                            {
+                                <button class="icon" title="Изтрий" disabled="@Busy" @onclick="() => DeleteLossAsync(loss.Id)">✕</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
 </div>
 <div style="display:grid; grid-template-columns: 1fr 1fr; gap:16px; align-items:start">
     <div>
@@ -40,10 +80,14 @@
     private int _year = DateTime.Today.Month <= 6 ? DateTime.Today.Year - 1 : DateTime.Today.Year;
     private List<StatementLine> _balance = [], _income = [];
     private FiscalYear? _fy;
-    private decimal _increases, _decreases, _losses;
+    private decimal _increases, _decreases;
+    private int _lossOriginYear = DateTime.Today.Year - 1;
+    private decimal _lossAmount;
+    private string _lossNote = "";
+    private List<TaxLossRegisterRow> _losses = [];
     private string _status = "";
 
-    private YearEndInputs Inputs => new(_increases, _decreases, _losses);
+    private YearEndInputs Inputs => new(_increases, _decreases);
 
     protected override async Task LoadAsync()
     {
@@ -51,6 +95,7 @@
         var (c, y) = (S.CompanyId, _year);
         (_balance, _income) = await S.Run(s => s.Closing.StatementsAsync(c, y));
         _fy = await S.Run(s => s.Db.FiscalYears.AsNoTracking().SingleOrDefaultAsync(f => f.CompanyId == c && f.Year == y));
+        _losses = await S.Run(s => s.Closing.TaxLossesAsync(c));
         var assets = _balance.Single(l => l.Key == "A.T").Current;
         var liabilities = _balance.Single(l => l.Key == "P.T").Current;
         _status = _fy is null ? $"Няма финансова {y} година." :
@@ -64,10 +109,45 @@
         await TryAsync(async () =>
         {
             var t = await S.Run(s => s.Closing.TaxAsync(c, y, inputs));
+            var carry = t.LossCarryForward;
             _status = $"Счетоводен резултат {Money(t.AccountingResult)}; + счетоводна амортизация {Money(t.AccountingDepreciation)}; " +
                       $"- данъчна амортизация {Money(t.TaxDepreciation)}; + увеличения {Money(t.OtherIncreases)}; - намаления {Money(t.OtherDecreases)} " +
-                      $"= данъчен резултат {Money(t.TaxResult)}. Облагаема печалба {Money(t.TaxableProfit)}. Данък 10%: {Money(t.Tax)}.";
+                      $"= данъчен резултат {Money(t.TaxResult)}. Приспаднати загуби {Money(t.LossesApplied)} " +
+                      (carry is null ? "" : $"(налични {Money(carry.AvailableLosses)}, лимит {Money(carry.DeductionLimit)}). ") +
+                      $"Облагаема печалба {Money(t.TaxableProfit)}. Данък 10%: {Money(t.Tax)}.";
         });
+    }
+
+    private async Task AddLossAsync()
+    {
+        var loss = new TaxLossCarryForward
+        {
+            CompanyId = S.CompanyId,
+            OriginYear = _lossOriginYear,
+            Amount = _lossAmount,
+            Note = string.IsNullOrWhiteSpace(_lossNote) ? null : _lossNote.Trim(),
+        };
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(s => s.Closing.SaveTaxLossAsync(loss));
+            }, "Данъчната загуба е добавена в регистъра."))
+        {
+            _lossAmount = 0;
+            _lossNote = "";
+            await LoadAsync();
+        }
+    }
+
+    private async Task DeleteLossAsync(int id)
+    {
+        if (!await ConfirmAsync("Изтриване на този запис за данъчна загуба?")) return;
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(s => s.Closing.DeleteTaxLossAsync(S.CompanyId, id));
+            }, "Записът за данъчната загуба е изтрит."))
+            await LoadAsync();
     }
 
     private async Task CloseAsync()
