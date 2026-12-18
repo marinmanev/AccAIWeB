@@ -245,6 +245,107 @@ public class ClosingTests
     }
 
     [Fact]
+    public async Task ResearchDevelopmentExpensesReceiveTwentyFivePercentAdditionalDeductionOnlyWhenEligible()
+    {
+        await using var t = await TestDb.CreateAsync();
+        await SetUpAsync(t);
+        var svc = new ClosingService(t.Db, t.Ledger);
+
+        await svc.SaveResearchDevelopmentExpenseAsync(new TaxResearchDevelopmentExpense
+        {
+            CompanyId = t.Company.Id, Year = 2026,
+            Description = "Приложни изследвания – проект A",
+            ActivityKind = ResearchDevelopmentActivityKind.AppliedResearch,
+            Amount = 1000m,
+            OtherRequirementsConfirmed = true,
+            EvidenceReference = "R&D/A-2026",
+        });
+        await svc.SaveResearchDevelopmentExpenseAsync(new TaxResearchDevelopmentExpense
+        {
+            CompanyId = t.Company.Id, Year = 2026,
+            Description = "Разход с публично финансиране",
+            ActivityKind = ResearchDevelopmentActivityKind.Development,
+            Amount = 800m,
+            HasPublicFinancialAid = true,
+            OtherRequirementsConfirmed = true,
+            EvidenceReference = "Grant/B-2026",
+        });
+        await svc.SaveResearchDevelopmentExpenseAsync(new TaxResearchDevelopmentExpense
+        {
+            CompanyId = t.Company.Id, Year = 2026,
+            Description = "Разход, включен в стойността на ДНА",
+            ActivityKind = ResearchDevelopmentActivityKind.Development,
+            Amount = 500m,
+            CapitalizedAsIntangibleAsset = true,
+            OtherRequirementsConfirmed = true,
+            EvidenceReference = "Intangible/C-2026",
+        });
+        await svc.SaveResearchDevelopmentExpenseAsync(new TaxResearchDevelopmentExpense
+        {
+            CompanyId = t.Company.Id, Year = 2026,
+            Description = "Разход без потвърдени допълнителни условия",
+            ActivityKind = ResearchDevelopmentActivityKind.FundamentalResearch,
+            Amount = 400m,
+            OtherRequirementsConfirmed = false,
+            EvidenceReference = "Research/D-2026",
+        });
+
+        var tax = await svc.TaxAsync(t.Company.Id, 2026, new YearEndInputs());
+        Assert.Equal(250m, tax.ResearchDevelopmentReduction);
+        Assert.Equal(350m, tax.TaxResult);
+        Assert.Equal(350m, tax.TaxableProfit);
+        Assert.Equal(35m, tax.Tax);
+
+        var rows = await svc.ResearchDevelopmentExpensesAsync(t.Company.Id, 2026);
+        Assert.Equal(4, rows.Count);
+        Assert.Equal(250m, Assert.Single(rows.Where(x => x.QualifiesForArt69Paragraph1)).AdditionalReduction);
+        Assert.Equal(3, rows.Count(x => !x.QualifiesForArt69Paragraph1));
+    }
+
+    [Fact]
+    public async Task ContractedResearchDevelopmentRequiresMarketTermsConfirmation()
+    {
+        await using var t = await TestDb.CreateAsync();
+        await SetUpAsync(t);
+        var svc = new ClosingService(t.Db, t.Ledger);
+
+        var error = await Assert.ThrowsAsync<ValidationFailedException>(() =>
+            svc.SaveResearchDevelopmentExpenseAsync(new TaxResearchDevelopmentExpense
+            {
+                CompanyId = t.Company.Id, Year = 2026,
+                Description = "Възложена развойна дейност",
+                ActivityKind = ResearchDevelopmentActivityKind.Development,
+                Amount = 1000m,
+                IsContracted = true,
+                MarketTermsConfirmed = false,
+                OtherRequirementsConfirmed = true,
+            }));
+
+        Assert.Contains(error.Errors, x => x.Contains("пазарни условия"));
+    }
+
+    [Fact]
+    public async Task ResearchDevelopmentExpensesCannotBeChangedWhileYearIsClosed()
+    {
+        await using var t = await TestDb.CreateAsync();
+        await SetUpAsync(t);
+        var svc = new ClosingService(t.Db, t.Ledger);
+        await svc.SaveResearchDevelopmentExpenseAsync(new TaxResearchDevelopmentExpense
+        {
+            CompanyId = t.Company.Id, Year = 2026,
+            Description = "Приложни изследвания",
+            ActivityKind = ResearchDevelopmentActivityKind.AppliedResearch,
+            Amount = 1000m,
+            OtherRequirementsConfirmed = true,
+        });
+        await svc.CloseYearAsync(t.Company.Id, 2026, new YearEndInputs());
+
+        var expense = Assert.Single(await svc.ResearchDevelopmentExpensesAsync(t.Company.Id, 2026));
+        var error = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.DeleteResearchDevelopmentExpenseAsync(t.Company.Id, expense.Id));
+        Assert.Contains(error.Errors, x => x.Contains("годината е приключена"));
+    }
+
+    [Fact]
     public void TaxAdjustmentsAndLosses()
     {
         var t = new AccAI.Core.Closing.TaxComputation(1000m, 200m, 300m, 50m, 0m, 400m);
