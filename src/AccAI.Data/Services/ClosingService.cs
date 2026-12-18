@@ -5,7 +5,11 @@ using C = AccAI.Core.Ledger.ChartOfAccountsTemplate.Codes;
 
 namespace AccAI.Data.Services;
 
-public sealed record YearEndInputs(decimal OtherIncreases = 0, decimal OtherDecreases = 0, decimal LossesCarriedForward = 0);
+public sealed record YearEndInputs(decimal OtherIncreases = 0, decimal OtherDecreases = 0);
+
+public sealed record TaxLossRegisterRow(
+    int Id, int OriginYear, decimal OriginalAmount, decimal UsedAmount,
+    decimal RemainingAmount, bool GeneratedBySystem, string? Note);
 
 /// <summary>Year-end closing (годишно приключване), corporate tax and the annual financial statements.</summary>
 public class ClosingService(AccAIDbContext db, LedgerService ledger)
@@ -34,6 +38,85 @@ public class ClosingService(AccAIDbContext db, LedgerService ledger)
         return (balance, income);
     }
 
+    public async Task<List<TaxLossRegisterRow>> TaxLossesAsync(int companyId)
+    {
+        var entries = await db.TaxLossCarryForwards.Where(x => x.CompanyId == companyId)
+            .OrderBy(x => x.OriginYear).ToListAsync();
+        var used = await db.TaxLossApplications.Where(x => x.CompanyId == companyId)
+            .GroupBy(x => x.TaxLossCarryForwardId)
+            .Select(g => new { Id = g.Key, Amount = g.Sum(x => x.Amount) })
+            .ToDictionaryAsync(x => x.Id, x => x.Amount);
+
+        return entries.Select(x =>
+        {
+            var applied = used.GetValueOrDefault(x.Id);
+            return new TaxLossRegisterRow(x.Id, x.OriginYear, x.Amount, applied,
+                Math.Max(x.Amount - applied, 0), x.GeneratedBySystem, x.Note);
+        }).ToList();
+    }
+
+    /// <summary>Registers a verified opening tax-loss balance from a prior year.</summary>
+    public async Task<TaxLossCarryForward> SaveTaxLossAsync(TaxLossCarryForward loss)
+    {
+        var errors = new List<string>();
+        if (loss.CompanyId == 0) errors.Add("Изберете фирма за данъчната загуба.");
+        if (loss.OriginYear < 2000 || loss.OriginYear >= DateTime.Today.Year)
+            errors.Add("Въведете година на възникване, която е приключила.");
+        if (loss.Amount <= 0) errors.Add("Размерът на данъчната загуба трябва да е положителен.");
+        if (loss.GeneratedBySystem) errors.Add("Автоматично генерирана загуба не може да се редактира ръчно.");
+
+        var existing = await db.TaxLossCarryForwards.SingleOrDefaultAsync(x =>
+            x.Id == loss.Id && x.CompanyId == loss.CompanyId);
+        if (loss.Id != 0 && existing is null) errors.Add("Записът за данъчната загуба не е намерен.");
+        if (existing?.GeneratedBySystem == true) errors.Add("Автоматично генерирана загуба не може да се редактира.");
+        if (existing is not null && await db.TaxLossApplications.AnyAsync(x => x.TaxLossCarryForwardId == existing.Id))
+            errors.Add("Загубата вече е използвана в приключена година и не може да се редактира.");
+        if (await db.TaxLossCarryForwards.AnyAsync(x => x.CompanyId == loss.CompanyId &&
+                x.OriginYear == loss.OriginYear && x.Id != loss.Id))
+            errors.Add($"За {loss.OriginYear} г. вече има записана данъчна загуба.");
+
+        if (errors.Count > 0) throw new ValidationFailedException(errors);
+
+        if (existing is null)
+        {
+            loss.GeneratedBySystem = false;
+            db.TaxLossCarryForwards.Add(loss);
+        }
+        else
+        {
+            existing.OriginYear = loss.OriginYear;
+            existing.Amount = loss.Amount;
+            existing.Note = loss.Note;
+            loss = existing;
+        }
+        await db.SaveChangesAsync();
+        return loss;
+    }
+
+    public async Task DeleteTaxLossAsync(int companyId, int taxLossId)
+    {
+        var loss = await db.TaxLossCarryForwards.SingleOrDefaultAsync(x => x.Id == taxLossId && x.CompanyId == companyId)
+            ?? throw new ValidationFailedException(new[] { "Записът за данъчната загуба не е намерен." });
+        if (loss.GeneratedBySystem)
+            throw new ValidationFailedException(new[] { "Автоматично генерирана загуба не може да се изтрива ръчно." });
+        if (await db.TaxLossApplications.AnyAsync(x => x.TaxLossCarryForwardId == taxLossId))
+            throw new ValidationFailedException(new[] { "Загубата вече е използвана в приключена година и не може да се изтрие." });
+        db.TaxLossCarryForwards.Remove(loss);
+        await db.SaveChangesAsync();
+    }
+
+    private async Task<TaxLossCarryForwardResult> CalculateTaxLossCarryForwardAsync(int companyId, int year, decimal positiveTaxResult)
+    {
+        var entries = await db.TaxLossCarryForwards.Where(x => x.CompanyId == companyId).ToListAsync();
+        var used = await db.TaxLossApplications.Where(x => x.CompanyId == companyId && x.Year < year)
+            .GroupBy(x => x.TaxLossCarryForwardId)
+            .Select(g => new { Id = g.Key, Amount = g.Sum(x => x.Amount) })
+            .ToDictionaryAsync(x => x.Id, x => x.Amount);
+        var balances = entries.Select(x => new TaxLossBalance(
+            x.Id, x.OriginYear, Math.Max(x.Amount - used.GetValueOrDefault(x.Id), 0)));
+        return TaxLossCalculator.Calculate(year, positiveTaxResult, balances);
+    }
+
     /// <summary>The tax computation for the year: accounting result before tax, adjusted for tax depreciation (ЗКПО).</summary>
     public async Task<TaxComputation> TaxAsync(int companyId, int year, YearEndInputs inputs)
     {
@@ -51,7 +134,10 @@ public class ClosingService(AccAIDbContext db, LedgerService ledger)
             accounting += r.AccumulatedAccounting - (b?.AccumulatedAccounting ?? 0);
             tax += r.AccumulatedTax - (b?.AccumulatedTax ?? 0);
         }
-        return new TaxComputation(beforeTax, accounting, tax, inputs.OtherIncreases, inputs.OtherDecreases, inputs.LossesCarriedForward);
+        var taxResult = beforeTax + accounting - tax + inputs.OtherIncreases - inputs.OtherDecreases;
+        var lossCarryForward = await CalculateTaxLossCarryForwardAsync(companyId, year, Math.Max(taxResult, 0));
+        return new TaxComputation(beforeTax, accounting, tax, inputs.OtherIncreases, inputs.OtherDecreases,
+            lossCarryForward.AvailableLosses, lossCarryForward);
     }
 
     /// <summary>
@@ -74,6 +160,28 @@ public class ClosingService(AccAIDbContext db, LedgerService ledger)
         var end = fy.EndDate;
 
         var tax = await TaxAsync(companyId, year, inputs);
+
+        // Persist the FIFO loss applications as auditable rows. They are deleted if this year is reopened.
+        if (tax.LossCarryForward is { } carry)
+        {
+            foreach (var use in carry.Usages)
+                db.TaxLossApplications.Add(new TaxLossApplication
+                {
+                    CompanyId = companyId, Year = year, TaxLossCarryForwardId = use.TaxLossId, Amount = use.Amount,
+                });
+        }
+
+        // A negative tax result creates a new annual loss automatically. It is not deductible in its origin year.
+        if (tax.TaxResult < 0 && !await db.TaxLossCarryForwards.AnyAsync(x =>
+                x.CompanyId == companyId && x.OriginYear == year))
+        {
+            db.TaxLossCarryForwards.Add(new TaxLossCarryForward
+            {
+                CompanyId = companyId, OriginYear = year, Amount = -tax.TaxResult,
+                GeneratedBySystem = true, Note = $"Автоматично генерирана при приключване на {year} г.",
+            });
+        }
+
         if (tax.Tax > 0)
         {
             await ledger.PostAsync(new JournalEntry
@@ -162,6 +270,13 @@ public class ClosingService(AccAIDbContext db, LedgerService ledger)
         if (await db.FiscalYears.AnyAsync(f => f.CompanyId == companyId && f.Year > year && f.IsClosed))
             throw new ValidationFailedException(new[] { "Може да се отвори само последната приключена година." });
         fy.IsClosed = false;
+
+        // Undo loss applications made by this closing, and remove any loss automatically generated from this year's result.
+        var applications = await db.TaxLossApplications.Where(x => x.CompanyId == companyId && x.Year == year).ToListAsync();
+        db.TaxLossApplications.RemoveRange(applications);
+        var generatedLoss = await db.TaxLossCarryForwards.SingleOrDefaultAsync(x =>
+            x.CompanyId == companyId && x.OriginYear == year && x.GeneratedBySystem);
+        if (generatedLoss is not null) db.TaxLossCarryForwards.Remove(generatedLoss);
         await db.SaveChangesAsync();
 
         var next = new DateOnly(year + 1, 1, 1);
