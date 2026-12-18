@@ -14,9 +14,11 @@ public sealed record VatTurnoverEvent(
     decimal Amount,
     VatTurnoverDecision Decision,
     string Description,
+    string SourceReference,
     int? DocumentId,
     int? AdjustmentId,
-    string Reason);
+    string Reason,
+    string? EvidenceReference);
 
 public sealed record VatTurnoverOverview(
     int Year,
@@ -108,7 +110,9 @@ public static class VatTurnoverCalculator
             {
                 events.Add(new VatTurnoverEvent(
                     document.TaxEventDate, amount, decision,
-                    $"{DocumentTypeName(document)} {document.Number}", document.Id, null, reason));
+                    $"{DocumentTypeName(document)} {document.Number}",
+                    $"{DocumentTypeName(document)} № {document.Number}", document.Id, null,
+                    reason, document.VatTurnoverNote));
             }
 
             // Cancellation is a separate negative event on its effective cancellation date.
@@ -119,8 +123,10 @@ public static class VatTurnoverCalculator
             {
                 events.Add(new VatTurnoverEvent(
                     cancelledOn, -amount, decision,
-                    $"Анулиране на {DocumentTypeName(document)} {document.Number}", document.Id, null,
-                    "Обратен запис при анулиране; проверете периода на данъчното събитие."));
+                    $"Анулиране на {DocumentTypeName(document)} {document.Number}",
+                    $"Анулиране № {document.Number}", document.Id, null,
+                    "Обратен запис при анулиране; проверете периода на данъчното събитие.",
+                    document.VatTurnoverNote));
             }
         }
 
@@ -135,8 +141,9 @@ public static class VatTurnoverCalculator
             };
             events.Add(new VatTurnoverEvent(
                 adjustment.Date, adjustment.Amount, decision,
-                adjustment.Description, null, adjustment.Id,
-                adjustment.LegalBasis ?? "Ръчно събитие извън продажбен документ."));
+                adjustment.Description, "Ръчно събитие", null, adjustment.Id,
+                adjustment.LegalBasis ?? "Ръчно събитие извън продажбен документ.",
+                adjustment.EvidenceReference));
         }
 
         var ordered = events.OrderBy(x => x.Date)
