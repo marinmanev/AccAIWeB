@@ -15,10 +15,10 @@ namespace AccAI.Data.Postgres.Migrations
                 nullable: false,
                 defaultValue: 0);
 
-            migrationBuilder.AddColumn<int>(
+            migrationBuilder.AddColumn<decimal>(
                 name: "SicknessInsuranceServiceMonthsAtStart",
                 table: "Absences",
-                type: "integer",
+                type: "numeric",
                 nullable: true);
         }
 
