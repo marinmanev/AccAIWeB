@@ -38,6 +38,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     public DbSet<JournalLine> JournalLines => Set<JournalLine>();
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<DocumentLine> DocumentLines => Set<DocumentLine>();
+    public DbSet<VatTurnoverAdjustment> VatTurnoverAdjustments => Set<VatTurnoverAdjustment>();
     public DbSet<Item> Items => Set<Item>();
     public DbSet<Warehouse> Warehouses => Set<Warehouse>();
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
@@ -63,6 +64,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     private static readonly Type[] CompanyOwned =
     [
         typeof(FiscalYear), typeof(Account), typeof(Contact), typeof(JournalEntry), typeof(Document),
+        typeof(VatTurnoverAdjustment),
         typeof(Item), typeof(Warehouse), typeof(StockMovement), typeof(FixedAsset), typeof(DepreciationRun),
         typeof(Payment), typeof(VatReturn), typeof(Employee), typeof(PayrollRun),
         typeof(TaxLossCarryForward), typeof(TaxLossApplication),
@@ -131,6 +133,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
             .IsUnique()
             .HasFilter("\"Direction\" = 0 AND \"Type\" <> 3 AND \"Number\" <> ''");
         b.Entity<Document>().HasIndex(d => new { d.CompanyId, d.TaxEventDate });
+        b.Entity<VatTurnoverAdjustment>().HasIndex(x => new { x.CompanyId, x.Date });
         b.Entity<Document>().Ignore(d => d.Sign);
         b.Entity<Document>().HasOne(d => d.Contact).WithMany().HasForeignKey(d => d.ContactId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<Document>().HasMany(d => d.Lines).WithOne().HasForeignKey(l => l.DocumentId).OnDelete(DeleteBehavior.Cascade);
@@ -338,6 +341,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
                     Contact c => c.CompanyId,
                     JournalEntry j => j.CompanyId,
                     Document d => d.CompanyId,
+                    VatTurnoverAdjustment v => v.CompanyId,
                     Payment p => p.CompanyId,
                     Item i => i.CompanyId,
                     FixedAsset f => f.CompanyId,
