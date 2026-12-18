@@ -77,7 +77,8 @@ const problems = [];
     await r.locator('td:nth-child(2) input').fill('Счетоводна услуга');
     await r.locator('td:nth-child(4) input').fill('2');
     await r.locator('td:nth-child(5) input').fill('150');
-    const acc = r.locator('td:nth-child(8) select');
+    // The reduced-VAT legal-basis column is now column 8; account selector moved to column 9.
+    const acc = r.locator('td:nth-child(9) select');
     const opt = await acc.locator('option', { hasText: '703' }).first().getAttribute('value');
     await acc.selectOption(opt);
     await page.click('.modal button:has-text("Запиши и осчетоводи")');
