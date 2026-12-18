@@ -441,6 +441,7 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
     public async Task<List<D1Row>> D1Async(int companyId, int year, int month)
     {
         await EnsureUnpaidLeaveHealthDataAsync(companyId, year, month);
+        await EnsureSickLeaveEligibilityAsync(companyId, year, month);
         var run = await RunAsync(companyId, year, month) ?? throw new ValidationFailedException(new[] { "Няма изчислени заплати за месеца." });
         return run.Payslips.OrderBy(p => p.Employee!.LastName).Select(p =>
         {
