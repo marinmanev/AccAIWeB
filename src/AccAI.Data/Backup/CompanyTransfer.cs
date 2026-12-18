@@ -121,6 +121,7 @@ public static class CompanyTransfer
         try
         {
             work = DataTransfer.PrepareCopy(upload);
+            DataTransfer.ValidateContents(work);
             DataTransfer.CompanyFileInfo info;
             using (var c = DataTransfer.Open(work, readOnly: true)) info = DataTransfer.SingleCompany(c);
 

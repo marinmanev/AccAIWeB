@@ -1100,6 +1100,10 @@ namespace AccAI.Data.Migrations
                     b.Property<int>("OriginYear")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CompanyId", "OriginYear");

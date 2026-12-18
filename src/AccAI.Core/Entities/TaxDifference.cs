@@ -33,6 +33,11 @@ public class TaxDifference
     public string? LegalBasis { get; set; }
     /// <summary>Reference to the source invoice, asset card, contract or tax schedule.</summary>
     public string? EvidenceReference { get; set; }
+    /// <summary>
+    /// Optimistic concurrency token. Raised on every change of the difference and on every reversal saved against
+    /// it, so two users cannot record reversals that together exceed the original amount.
+    /// </summary>
+    public int Revision { get; set; }
 }
 
 /// <summary>

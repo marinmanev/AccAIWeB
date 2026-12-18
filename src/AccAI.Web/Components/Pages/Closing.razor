@@ -25,6 +25,152 @@
         }
     </div>
     <p>@_status</p>
+    @if (_checks.Count > 0)
+    {
+        <div class="tax-checks">
+            @foreach (var c in _checks.OrderByDescending(c => c.Severity))
+            {
+                <div class="alert @(c.Severity == YearEndCheckSeverity.Blocking ? "blocking" : "warn")" data-check="@c.Severity">
+                    <b>@(c.Severity == YearEndCheckSeverity.Blocking ? "Блокираща грешка" : "Предупреждение"):</b> @c.Message
+                </div>
+            }
+            @if (_checks.Any(c => c.Severity == YearEndCheckSeverity.Blocking))
+            {
+                <p class="muted small">Годината не може да бъде приключена, докато блокиращите грешки не бъдат отстранени. Предупрежденията не спират приключването, но трябва да бъдат прегледани.</p>
+            }
+        </div>
+    }
+
+    <h3>Регистър на данъчните разлики (преобразуване на счетоводния резултат по ЗКПО)</h3>
+    <p class="muted small">Всяко увеличение или намаление на счетоводния резултат изисква правно основание (член, алинея, точка) и документ. Временните разлики се проявяват обратно само чрез отделно записано сторниране в по-късна година. AccAI не изчислява отсрочени данъци.</p>
+    <p class="small" data-testid="tax-diff-totals">За @_year г.: увеличения <b>@Money(_diffIncreases)</b>, намаления <b>@Money(_diffDecreases)</b>, нетно <b>@Money(_diffIncreases - _diffDecreases)</b>.</p>
+    @if (S.CanEdit)
+    {
+        <div class="form-grid three" data-testid="tax-diff-form">
+            <label>Година на възникване
+                <input type="number" min="2000" max="@DateTime.Today.Year" @bind="_tdOriginYear" />
+            </label>
+            <label>Описание
+                <input @bind="_tdDescription" />
+            </label>
+            <label>Сума
+                <input type="number" min="0.01" step="0.01" @bind="_tdAmount" />
+            </label>
+            <label>Вид
+                <select @bind="_tdNature">
+                    <option value="@TaxDifferenceNature.Permanent">Постоянна</option>
+                    <option value="@TaxDifferenceNature.Temporary">Временна</option>
+                </select>
+            </label>
+            <label>Посока
+                <select @bind="_tdDirection">
+                    <option value="@TaxDifferenceDirection.IncreaseTaxableResult">Увеличение на резултата</option>
+                    <option value="@TaxDifferenceDirection.DecreaseTaxableResult">Намаление на резултата</option>
+                </select>
+            </label>
+            @if (_tdNature == TaxDifferenceNature.Temporary)
+            {
+                <label>Очаквана година на обратно проявление
+                    <input type="number" min="2001" @bind="_tdExpectedYear" />
+                </label>
+            }
+            <label>Правно основание *
+                <input placeholder="напр. чл. 26, т. 2 ЗКПО" @bind="_tdLegalBasis" />
+            </label>
+            <label>Документ / доказателство *
+                <input placeholder="напр. НП № 15/2026" @bind="_tdEvidence" />
+            </label>
+        </div>
+        <div class="toolbar" style="margin-top:8px">
+            <button class="primary" disabled="@Busy" @onclick="SaveTaxDifferenceAsync">@(_tdEditId == 0 ? "Добави данъчна разлика" : "Запази промените")</button>
+            @if (_tdEditId != 0)
+            {
+                <button disabled="@Busy" @onclick="ResetTaxDifferenceForm">Откажи редакцията</button>
+            }
+        </div>
+    }
+    <div class="table-wrap">
+        <table class="grid" data-testid="tax-diff-table">
+            <thead><tr><th>Година</th><th>Описание</th><th>Вид</th><th>Посока</th><th class="num">Сума</th><th class="num">Сторнирано</th><th class="num">Остатък</th><th>Основание</th><th>Документ</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var d in _differences)
+                {
+                    <tr>
+                        <td>@d.OriginYear@(d.ExpectedReversalYear is int ey ? $" → {ey}" : "")</td>
+                        <td>@d.Description</td>
+                        <td>@(d.Nature == TaxDifferenceNature.Temporary ? "Временна" : "Постоянна")</td>
+                        <td>@(d.Direction == TaxDifferenceDirection.IncreaseTaxableResult ? "Увеличение" : "Намаление")</td>
+                        <td class="num">@Money(d.Amount)</td>
+                        <td class="num">@(d.Nature == TaxDifferenceNature.Temporary ? Money(d.ReversedAmount) : "–")</td>
+                        <td class="num">@(d.Nature == TaxDifferenceNature.Temporary ? Money(d.RemainingAmount) : "–")</td>
+                        <td>@(d.LegalBasis ?? "ЛИПСВА")</td>
+                        <td>@(d.EvidenceReference ?? "ЛИПСВА")</td>
+                        <td style="white-space:nowrap">
+                            @if (S.CanEdit && d.Reversals.Count == 0)
+                            {
+                                <button class="icon" title="Редактирай" disabled="@Busy" @onclick="() => EditTaxDifference(d)">✎</button>
+                                <button class="icon" title="Изтрий" disabled="@Busy" @onclick="() => DeleteTaxDifferenceAsync(d.Id)">✕</button>
+                            }
+                            @if (S.CanEdit && d.Nature == TaxDifferenceNature.Temporary && d.RemainingAmount > 0)
+                            {
+                                <button title="Обратно проявление (сторниране)" disabled="@Busy" @onclick="() => StartReversal(d)">Сторнирай</button>
+                            }
+                            <button title="История на промените" disabled="@Busy" @onclick="() => ToggleHistoryAsync(d.Id)">История</button>
+                        </td>
+                    </tr>
+                    @foreach (var r in d.Reversals)
+                    {
+                        <tr class="muted">
+                            <td>↳ @r.Year</td>
+                            <td colspan="4">Обратно проявление</td>
+                            <td class="num">@Money(r.Amount)</td>
+                            <td></td>
+                            <td>@(r.LegalBasis ?? "ЛИПСВА")</td>
+                            <td>@(r.EvidenceReference ?? "ЛИПСВА")</td>
+                            <td>
+                                @if (S.CanEdit)
+                                {
+                                    <button class="icon" title="Изтрий сторнирането" disabled="@Busy" @onclick="() => DeleteReversalAsync(r.Id)">✕</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                    @if (_reversalFor == d.Id)
+                    {
+                        <tr>
+                            <td colspan="10">
+                                <div class="toolbar">
+                                    <label>Година<input type="number" @bind="_rvYear" style="width:90px" /></label>
+                                    <label>Сума (до @Money(d.RemainingAmount))<input type="number" min="0.01" step="0.01" @bind="_rvAmount" style="width:120px" /></label>
+                                    <label>Правно основание *<input @bind="_rvLegalBasis" /></label>
+                                    <label>Документ *<input @bind="_rvEvidence" /></label>
+                                    <button class="primary" disabled="@Busy" @onclick="() => SaveReversalAsync(d)">Запиши сторниране</button>
+                                    <button disabled="@Busy" @onclick="() => _reversalFor = 0">Откажи</button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                    @if (_historyFor == d.Id)
+                    {
+                        <tr>
+                            <td colspan="10">
+                                <table class="grid small">
+                                    <thead><tr><th>Време (UTC)</th><th>Потребител</th><th>Запис</th><th>Действие</th><th>Стойности</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var h in _history)
+                                        {
+                                            <tr><td>@h.TimestampUtc.ToString("yyyy-MM-dd HH:mm:ss")</td><td>@h.UserName</td><td>@(h.EntityType == nameof(TaxDifference) ? "Разлика" : "Сторниране")</td><td>@h.Action</td><td><code>@h.Changes</code></td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+
     <h3>Регистър на пренесените данъчни загуби</h3>
     <p class="muted small">Въведете начални салда от предходни данъчни декларации. Загубите, формирани при приключване в AccAI, се добавят автоматично. Приспадането е по години на възникване, от най-старата загуба към най-новата.</p>
     @if (S.CanEdit)
@@ -154,6 +300,21 @@
         _rdOtherRequirementsConfirmed, _rdCapitalizedAsIntangibleAsset;
     private string _rdEvidenceReference = "";
     private string _status = "";
+    private List<YearEndCheck> _checks = [];
+    private List<TaxDifferenceRegisterRow> _differences = [];
+    private decimal _diffIncreases, _diffDecreases;
+    private int _tdEditId, _tdRevision;
+    private int _tdOriginYear = DateTime.Today.Year;
+    private string _tdDescription = "", _tdLegalBasis = "", _tdEvidence = "";
+    private decimal _tdAmount;
+    private TaxDifferenceNature _tdNature = TaxDifferenceNature.Permanent;
+    private TaxDifferenceDirection _tdDirection = TaxDifferenceDirection.IncreaseTaxableResult;
+    private int? _tdExpectedYear;
+    private int _reversalFor, _rvYear;
+    private decimal _rvAmount;
+    private string _rvLegalBasis = "", _rvEvidence = "";
+    private int _historyFor;
+    private List<AuditEntry> _history = [];
 
     private YearEndInputs Inputs => new(_increases, _decreases);
 
@@ -165,6 +326,12 @@
         _fy = await S.Run(s => s.Db.FiscalYears.AsNoTracking().SingleOrDefaultAsync(f => f.CompanyId == c && f.Year == y));
         _losses = await S.Run(s => s.Closing.TaxLossesAsync(c, y));
         _rdExpenses = await S.Run(s => s.Closing.ResearchDevelopmentExpensesAsync(c, y));
+        _differences = await S.Run(s => s.Closing.TaxDifferencesAsync(c));
+        _diffIncreases = _differences.Where(d => d.OriginYear == y && d.Direction == TaxDifferenceDirection.IncreaseTaxableResult).Sum(d => d.Amount)
+            + _differences.Where(d => d.Direction == TaxDifferenceDirection.DecreaseTaxableResult).SelectMany(d => d.Reversals).Where(r => r.Year == y).Sum(r => r.Amount);
+        _diffDecreases = _differences.Where(d => d.OriginYear == y && d.Direction == TaxDifferenceDirection.DecreaseTaxableResult).Sum(d => d.Amount)
+            + _differences.Where(d => d.Direction == TaxDifferenceDirection.IncreaseTaxableResult).SelectMany(d => d.Reversals).Where(r => r.Year == y).Sum(r => r.Amount);
+        _checks = _fy is { IsClosed: false } ? await S.Run(s => s.Closing.YearEndChecksAsync(c, y)) : [];
         var assets = _balance.Single(l => l.Key == "A.T").Current;
         var liabilities = _balance.Single(l => l.Key == "P.T").Current;
         _status = _fy is null ? $"Няма финансова {y} година." :
@@ -181,6 +348,7 @@
             var carry = t.LossCarryForward;
             _status = $"Счетоводен резултат {Money(t.AccountingResult)}; + счетоводна амортизация {Money(t.AccountingDepreciation)}; " +
                       $"- данъчна амортизация {Money(t.TaxDepreciation)}; + увеличения {Money(t.OtherIncreases)}; - намаления {Money(t.OtherDecreases)}; " +
+                      $"+ регистрирани данъчни разлики – увеличения {Money(t.RegisteredDifferenceIncreases)}; - намаления {Money(t.RegisteredDifferenceDecreases)}; " +
                       $"- допълнително намаление за НИД {Money(t.ResearchDevelopmentReduction)} " +
                       $"= данъчен резултат {Money(t.TaxResult)}. Приспаднати загуби {Money(t.LossesApplied)} " +
                       (carry is null ? "" : $"(налични {Money(carry.AvailableLosses)}, лимит {Money(carry.DeductionLimit)}). ") +
@@ -218,6 +386,100 @@
                 await S.Run(s => s.Closing.DeleteTaxLossAsync(S.CompanyId, id));
             }, "Записът за данъчната загуба е изтрит."))
             await LoadAsync();
+    }
+
+    private void ResetTaxDifferenceForm()
+    {
+        _tdEditId = 0; _tdRevision = 0;
+        _tdOriginYear = Math.Min(_year, DateTime.Today.Year);
+        _tdDescription = ""; _tdLegalBasis = ""; _tdEvidence = "";
+        _tdAmount = 0; _tdExpectedYear = null;
+        _tdNature = TaxDifferenceNature.Permanent;
+        _tdDirection = TaxDifferenceDirection.IncreaseTaxableResult;
+    }
+
+    private void EditTaxDifference(TaxDifferenceRegisterRow d)
+    {
+        _tdEditId = d.Id; _tdRevision = d.Revision;
+        _tdOriginYear = d.OriginYear; _tdDescription = d.Description; _tdAmount = d.Amount;
+        _tdNature = d.Nature; _tdDirection = d.Direction; _tdExpectedYear = d.ExpectedReversalYear;
+        _tdLegalBasis = d.LegalBasis ?? ""; _tdEvidence = d.EvidenceReference ?? "";
+    }
+
+    private async Task SaveTaxDifferenceAsync()
+    {
+        var difference = new TaxDifference
+        {
+            Id = _tdEditId, Revision = _tdRevision, CompanyId = S.CompanyId, OriginYear = _tdOriginYear,
+            Description = _tdDescription, Amount = _tdAmount, Nature = _tdNature, Direction = _tdDirection,
+            ExpectedReversalYear = _tdNature == TaxDifferenceNature.Temporary ? _tdExpectedYear : null,
+            LegalBasis = _tdLegalBasis, EvidenceReference = _tdEvidence,
+        };
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(s => s.Closing.SaveTaxDifferenceAsync(difference));
+            }, _tdEditId == 0 ? "Данъчната разлика е записана." : "Данъчната разлика е променена."))
+        {
+            ResetTaxDifferenceForm();
+            await LoadAsync();
+        }
+    }
+
+    private async Task DeleteTaxDifferenceAsync(int id)
+    {
+        if (!await ConfirmAsync("Изтриване на тази данъчна разлика? Действието остава в одитния журнал.")) return;
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(s => s.Closing.DeleteTaxDifferenceAsync(S.CompanyId, id));
+            }, "Данъчната разлика е изтрита."))
+            await LoadAsync();
+    }
+
+    private void StartReversal(TaxDifferenceRegisterRow d)
+    {
+        _reversalFor = d.Id;
+        _rvYear = Math.Max(_year, d.OriginYear + 1);
+        _rvAmount = d.RemainingAmount;
+        _rvLegalBasis = ""; _rvEvidence = "";
+    }
+
+    private async Task SaveReversalAsync(TaxDifferenceRegisterRow d)
+    {
+        var reversal = new TaxDifferenceReversal
+        {
+            CompanyId = S.CompanyId, TaxDifferenceId = d.Id, Year = _rvYear, Amount = _rvAmount,
+            LegalBasis = _rvLegalBasis, EvidenceReference = _rvEvidence,
+        };
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(s => s.Closing.SaveTaxDifferenceReversalAsync(reversal));
+            }, "Обратното проявление е записано."))
+        {
+            _reversalFor = 0;
+            await LoadAsync();
+        }
+    }
+
+    private async Task DeleteReversalAsync(int id)
+    {
+        if (!await ConfirmAsync("Изтриване на това обратно проявление?")) return;
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(s => s.Closing.DeleteTaxDifferenceReversalAsync(S.CompanyId, id));
+            }, "Обратното проявление е изтрито."))
+            await LoadAsync();
+    }
+
+    private async Task ToggleHistoryAsync(int id)
+    {
+        if (_historyFor == id) { _historyFor = 0; return; }
+        var c = S.CompanyId;
+        _history = await S.Run(s => s.Closing.TaxDifferenceHistoryAsync(c, id));
+        _historyFor = id;
     }
 
     public static string ResearchDevelopmentActivityText(ResearchDevelopmentActivityKind kind) => kind switch

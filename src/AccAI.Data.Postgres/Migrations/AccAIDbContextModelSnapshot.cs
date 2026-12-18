@@ -1147,6 +1147,10 @@ namespace AccAI.Data.Postgres.Migrations
                     b.Property<int>("OriginYear")
                         .HasColumnType("integer");
 
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CompanyId", "OriginYear");

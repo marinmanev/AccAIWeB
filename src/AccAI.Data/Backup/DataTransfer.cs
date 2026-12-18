@@ -1,5 +1,7 @@
+using AccAI.Core.Closing;
 using AccAI.Data.Services;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 
 namespace AccAI.Data.Backup;
 
@@ -147,6 +149,7 @@ public static class DataTransfer
         var work = PrepareCopy(companyFile);
         try
         {
+            ValidateContents(work);
             using var src = Open(work);
             var info = SingleCompany(src);
             using var dst = Open(databasePath);
@@ -290,6 +293,20 @@ public static class DataTransfer
             Delete(work);
             throw new ValidationFailedException(new[] { "Файлът не може да бъде прочетен като архив на AccAI." });
         }
+    }
+
+    /// <summary>
+    /// Business rules a file must meet before any of it is imported: a damaged or hand-edited tax difference register
+    /// (reversals above the original amount, links to missing rows, invalid amounts) is refused as a whole.
+    /// </summary>
+    internal static void ValidateContents(string workPath)
+    {
+        using var db = new AccAIDbContext(new DbContextOptionsBuilder<AccAIDbContext>()
+            .UseSqlite(new SqliteConnectionStringBuilder { DataSource = workPath, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString()).Options);
+        var errors = TaxDifferenceRegisterValidator.StructuralErrors(
+            db.TaxDifferences.AsNoTracking().ToList(), db.TaxDifferenceReversals.AsNoTracking().ToList());
+        if (errors.Count > 0)
+            throw new ValidationFailedException(new[] { "Повреден файл: регистърът на данъчните разлики е невалиден. Нищо не е импортирано." }.Concat(errors).ToList());
     }
 
     internal static CompanyFileInfo SingleCompany(SqliteConnection c)

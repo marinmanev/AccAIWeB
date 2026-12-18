@@ -170,6 +170,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
         b.Entity<TaxResearchDevelopmentExpense>().HasIndex(x => new { x.CompanyId, x.Year });
         b.Entity<TaxResearchDevelopmentExpense>().Ignore(x => x.QualifiesForArt69Paragraph1);
         b.Entity<TaxDifference>().HasIndex(x => new { x.CompanyId, x.OriginYear });
+        b.Entity<TaxDifference>().Property(x => x.Revision).IsConcurrencyToken();
         b.Entity<TaxDifferenceReversal>().HasIndex(x => new { x.CompanyId, x.Year });
         b.Entity<TaxDifferenceReversal>().HasOne<TaxDifference>().WithMany()
             .HasForeignKey(x => x.TaxDifferenceId).OnDelete(DeleteBehavior.Restrict);
