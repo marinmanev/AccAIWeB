@@ -1060,6 +1060,70 @@ namespace AccAI.Data.Migrations
                     b.ToTable("StockMovements");
                 });
 
+            modelBuilder.Entity("AccAI.Core.Entities.TaxLossApplication", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("TaxLossCarryForwardId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "Year", "TaxLossCarryForwardId")
+                        .IsUnique();
+
+                    b.ToTable("TaxLossApplications");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.TaxLossCarryForward", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("GeneratedBySystem")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("OriginYear")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "OriginYear")
+                        .IsUnique();
+
+                    b.ToTable("TaxLossCarryForwards");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.TaxLossApplication", b =>
+                {
+                    b.HasOne("AccAI.Core.Entities.TaxLossCarryForward", null)
+                        .WithMany()
+                        .HasForeignKey("TaxLossCarryForwardId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("AccAI.Core.Entities.User", b =>
                 {
                     b.Property<int>("Id")
