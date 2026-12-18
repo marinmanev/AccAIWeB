@@ -8,9 +8,9 @@ namespace AccAI.Tests;
 public class OfficeFilterCoverageTests
 {
     [Fact]
-    public void Every_company_owned_entity_has_an_office_query_filter()
+    public async Task Every_company_owned_entity_has_an_office_query_filter()
     {
-        using var t = TestDb.CreateEmpty();
+        await using var t = TestDb.CreateEmpty();
 
         var companyOwned = t.Db.Model.GetEntityTypes()
             .Where(e => e.FindProperty("CompanyId")?.ClrType == typeof(int))
@@ -22,9 +22,9 @@ public class OfficeFilterCoverageTests
     }
 
     [Fact]
-    public void Every_child_entity_has_a_parent_scoped_office_query_filter()
+    public async Task Every_child_entity_has_a_parent_scoped_office_query_filter()
     {
-        using var t = TestDb.CreateEmpty();
+        await using var t = TestDb.CreateEmpty();
 
         var childEntities = new[]
         {
@@ -44,9 +44,9 @@ public class OfficeFilterCoverageTests
     }
 
     [Fact]
-    public void Office_company_user_and_audit_entities_are_scoped()
+    public async Task Office_company_user_and_audit_entities_are_scoped()
     {
-        using var t = TestDb.CreateEmpty();
+        await using var t = TestDb.CreateEmpty();
 
         var scopedEntities = new[]
         {
