@@ -32,6 +32,11 @@ public static class DocumentValidator
             if (line.UnitPrice < 0) errors.Add($"Ред {n}: цената не може да е отрицателна.");
             if (line.DiscountPercent is < 0 or > 100) errors.Add($"Ред {n}: отстъпката е между 0 и 100%.");
             if (!AllowedVatRates.Contains(line.VatRate)) errors.Add($"Ред {n}: ставка ДДС {line.VatRate}% не е позволена.");
+            if (line.VatRate == 9m && (line.ReducedVatCategory == ReducedVatCategory.None ||
+                                      !Enum.IsDefined(typeof(ReducedVatCategory), line.ReducedVatCategory)))
+                errors.Add($"Ред {n}: ставката 9% изисква основание по чл. 66а ЗДДС (настаняване, книги/периодика или стоки от приложение № 4).");
+            if (line.VatRate != 9m && line.ReducedVatCategory != ReducedVatCategory.None)
+                errors.Add($"Ред {n}: основание за намалена ставка може да се посочи само при 9% ДДС.");
             if (line.AccountId == 0) errors.Add($"Ред {n}: изберете сметка.");
         }
 
