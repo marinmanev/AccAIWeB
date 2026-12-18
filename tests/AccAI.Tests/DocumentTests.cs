@@ -28,6 +28,32 @@ public class DocumentTests
     }
 
     [Fact]
+    public async Task NinePercentVatRequiresAnEligibleLegalCategory()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var customer = await t.AddContactAsync();
+        var doc = await Sale(t, customer, 100m, 9m);
+        await t.Documents.SaveDraftAsync(doc);
+
+        var error = await Assert.ThrowsAsync<ValidationFailedException>(() => t.Documents.PostAsync(doc.Id));
+        Assert.Contains(error.Errors, x => x.Contains("ставката 9% изисква основание"));
+    }
+
+    [Fact]
+    public async Task NinePercentVatCanBePostedWithAnEligibleAccommodationCategory()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var customer = await t.AddContactAsync();
+        var doc = await Sale(t, customer, 100m, 9m);
+        doc.Lines.Single().ReducedVatCategory = ReducedVatCategory.Accommodation;
+        await t.Documents.SaveDraftAsync(doc);
+
+        await t.Documents.PostAsync(doc.Id);
+
+        Assert.Equal(9m, doc.VatAmount);
+    }
+
+    [Fact]
     public void Money_rounding_is_midpoint_away_from_zero()
     {
         Assert.Equal(1.01m, DocumentCalculator.Round(1.005m));
