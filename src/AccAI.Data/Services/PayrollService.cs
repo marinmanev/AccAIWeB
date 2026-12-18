@@ -179,6 +179,9 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
     /// </summary>
     public async Task<PayrollRun> PostAsync(int runId)
     {
+        var period = await db.Set<PayrollRun>().Where(r => r.Id == runId)
+            .Select(r => new { r.CompanyId, r.Year, r.Month }).SingleAsync();
+        await EnsureUnpaidLeaveHealthDataAsync(period.CompanyId, period.Year, period.Month);
         await using var tx = await db.Database.BeginTransactionAsync();
         var run = await db.Set<PayrollRun>().Include(r => r.Payslips).SingleAsync(r => r.Id == runId);
         if (run.Status == PayrollStatus.Posted) throw new ValidationFailedException(new[] { "Заплатите вече са осчетоводени." });
