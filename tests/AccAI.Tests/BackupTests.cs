@@ -52,6 +52,7 @@ public sealed class BackupTests : IDisposable
         {
             CompanyId = company.Id, FirstName = "Иван", MiddleName = "Петров", LastName = "Иванов", Egn = "7501020018", Position = "Счетоводител",
             StartDate = new DateOnly(2025, 1, 1), BaseSalary = 2000m,
+            MinimumInsurableIncomeOverride = TestDb.ManualMinimumInsurableIncome, MinimumInsurableIncomeSource = TestDb.ManualMinimumInsurableIncomeSource,
         });
         var run = await payroll.CalculateAsync(company.Id, 2026, 3);
         await payroll.PostAsync(run.Id);

@@ -31,9 +31,14 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         if (!BulgarianIds.IsValidEgn(e.Egn)) errors.Add("Невалидно ЕГН.");
         if (e.BaseSalary <= 0) errors.Add("Въведете основна заплата.");
         if (e.HoursPerDay is < 1 or > 8) errors.Add("Работното време е от 1 до 8 часа на ден.");
-        var rates = PayrollRates.For(e.StartDate);
-        if (e.BaseSalary < rates.MinimumWage)
-            errors.Add($"Основната месечна заплата за пълно работно време не може да е под минималната ({rates.MinimumWage:N2}); за непълно време сумата се пропорционира по часове.");
+        errors.AddRange(MinimumWageErrors(e, e.StartDate, DateOnly.FromDateTime(DateTime.Today)));
+        if (e.MinimumInsurableIncomeOverride is { } mod)
+        {
+            if (mod <= 0) errors.Add("Минималният осигурителен доход трябва да е положителен.");
+            if (string.IsNullOrWhiteSpace(e.MinimumInsurableIncomeSource))
+                errors.Add("Посочете източника на минималния осигурителен доход (закон, приложение, ред по КИД, група).");
+        }
+        e.MinimumInsurableIncomeSource = string.IsNullOrWhiteSpace(e.MinimumInsurableIncomeSource) ? null : e.MinimumInsurableIncomeSource.Trim();
         if (e.ExperiencePercentPerYear < 0.6m) errors.Add("Процентът за трудов стаж е поне 0,6% на година.");
         if (e.AnnualLeaveDays < 20) errors.Add("Платеният годишен отпуск е поне 20 дни.");
         if (e.EndDate is { } end && end < e.StartDate) errors.Add("Датата на прекратяване е преди датата на постъпване.");
@@ -45,6 +50,40 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         if (e.Id == 0) db.Add(e); else db.Update(e);
         await db.SaveChangesAsync();
         return e;
+    }
+
+    /// <summary>
+    /// The full-time salary must not be below the minimum wage in force when the contract starts, nor below the one
+    /// in force today while the contract runs. Part-time pay is BaseSalary prorated by hours, so the same check applies.
+    /// </summary>
+    internal static List<string> MinimumWageErrors(Employee e, DateOnly start, DateOnly today)
+    {
+        var errors = new List<string>();
+        var dates = new List<DateOnly> { start };
+        if (today > start && e.IsActiveOn(today)) dates.Add(today);
+        foreach (var date in dates)
+        {
+            MinimumWage wage;
+            try { wage = MinimumWage.For(date); }
+            catch (RegulatoryDataMissingException ex)
+            {
+                // A contract starting in an unsupported period cannot be checked; today's date outside the table is not the user's fault.
+                if (date == start) errors.Add(ex.Message);
+                continue;
+            }
+            if (e.BaseSalary < wage.Monthly)
+                errors.Add($"Основната месечна заплата за пълно работно време ({e.BaseSalary:N2}) е под минималната работна заплата " +
+                           $"{wage.Monthly:N2} евро, в сила от {wage.ValidFrom:dd.MM.yyyy} г. ({wage.Source}). За непълно работно време " +
+                           "въведете заплатата за пълно време – AccAI я пропорционира по часове.");
+        }
+        return errors.Distinct().ToList();
+    }
+
+    /// <summary>Runs code that reads normative tables and turns a missing table into a message for the user.</summary>
+    private static T Normative<T>(Func<T> read)
+    {
+        try { return read(); }
+        catch (RegulatoryDataMissingException ex) { throw new ValidationFailedException(new[] { ex.Message }); }
     }
 
     // Absences
@@ -181,6 +220,25 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         // Validate before mutating an existing draft. A failed eligibility check must not delete its payslips.
         foreach (var e in employees)
             ValidateSickLeaveEligibility(e, absences.Where(a => a.EmployeeId == e.Id).ToList(), start, end);
+
+        // Normative data for the period: rates, minimum wage and minimum insurable income. Nothing falls back to another year.
+        var normative = new List<string>();
+        try { PayrollRates.For(end); } catch (RegulatoryDataMissingException ex) { normative.Add(ex.Message); }
+        MinimumWage? wage = null;
+        try { wage = MinimumWage.For(start); } catch (RegulatoryDataMissingException ex) { normative.Add(ex.Message); }
+        foreach (var e in employees)
+        {
+            if (wage is not null && e.BaseSalary < wage.Monthly)
+                normative.Add($"{e.FullName}: основната заплата за пълно работно време {e.BaseSalary:N2} е под минималната работна заплата " +
+                              $"{wage.Monthly:N2} евро, в сила от {wage.ValidFrom:dd.MM.yyyy} г. Актуализирайте договора (допълнително споразумение).");
+            try
+            {
+                PayrollRates.MinimumInsurableIncomeFor(company.ActivityCode, e.NkpdCode, end, e.Position,
+                    e.MinimumInsurableIncomeOverride, e.MinimumInsurableIncomeSource, e.FullName);
+            }
+            catch (RegulatoryDataMissingException ex) { normative.Add(ex.Message); }
+        }
+        if (normative.Count > 0) throw new ValidationFailedException(normative.Distinct().ToList());
 
         var history = await db.Set<PayrollRun>().Include(r => r.Payslips)
             .Where(r => r.CompanyId == companyId && r.Status == PayrollStatus.Posted &&
@@ -489,7 +547,7 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
 
         var monthStart = new DateOnly(year, month, 1);
         var monthEnd = monthStart.AddMonths(1).AddDays(-1);
-        var rates = PayrollRates.For(monthStart);
+        var rates = Normative(() => PayrollRates.For(monthStart));
         var unpaidByEmployee = new Dictionary<int, (int Counted, int NotCounted)>();
         foreach (var p in run.Payslips)
             unpaidByEmployee[p.EmployeeId] = await UnpaidLeaveDaysForMonthAsync(p.EmployeeId, year, month);

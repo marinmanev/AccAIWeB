@@ -456,5 +456,7 @@ public class PayrollTests
     {
         Id = 0, FirstName = "Иван", MiddleName = "Петров", LastName = "Иванов", Egn = egn, Position = "Счетоводител",
         StartDate = new DateOnly(2025, 1, 1), BaseSalary = salary, PriorExperienceYears = 5,
+        // Before 01.08.2026 AccAI has no verified МОД table, so the accountant enters it with its source.
+        MinimumInsurableIncomeOverride = TestDb.ManualMinimumInsurableIncome, MinimumInsurableIncomeSource = TestDb.ManualMinimumInsurableIncomeSource,
     };
 }

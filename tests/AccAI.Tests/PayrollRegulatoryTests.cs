@@ -1,0 +1,188 @@
+using AccAI.Core.Entities;
+using AccAI.Core.Payroll;
+using AccAI.Data.Services;
+using Microsoft.EntityFrameworkCore;
+
+namespace AccAI.Tests;
+
+/// <summary>
+/// Payroll against verified normative periods. Expected amounts are worked out by hand (rounding to cents, half away
+/// from zero, per contribution) and written in the comments, so a change in a rate or a rounding rule shows up here.
+/// Employee rates 2026 (3rd category, born after 1959): ДОО пенсии 6.58%, УПФ 2.2%, ОЗМ 1.4%, БЗ 0.4%, ЗО 3.2% = 13.78%; ДДФЛ 10%.
+/// </summary>
+public class PayrollRegulatoryTests
+{
+    private static Company Company(string activity = "") => new() { Id = 1, AccidentRate = 0.4m, ActivityCode = activity };
+
+    private static Employee Emp(decimal salary, DateOnly? start = null, int hours = 8, string nkpd = "", bool manualMod = true) => new()
+    {
+        FirstName = "Мария", MiddleName = "Петрова", LastName = "Георгиева", Egn = "7501020018", Position = "Счетоводител",
+        StartDate = start ?? new DateOnly(2026, 1, 1), BaseSalary = salary, HoursPerDay = hours, NkpdCode = nkpd,
+        MinimumInsurableIncomeOverride = manualMod ? TestDb.ManualMinimumInsurableIncome : null,
+        MinimumInsurableIncomeSource = manualMod ? TestDb.ManualMinimumInsurableIncomeSource : null,
+    };
+
+    private static void AssertEmployeeSide(Payslip p, decimal insurable, decimal contributions, decimal tax, decimal net)
+    {
+        Assert.Equal(insurable, p.InsurableIncome);
+        Assert.Equal(contributions, p.EmployeeContributions);
+        Assert.Equal(tax, p.IncomeTax);
+        Assert.Equal(net, p.Net);
+    }
+
+    [Fact]
+    public void Maximum_insurable_income_is_2111_64_until_July_and_2300_from_August_2026()
+    {
+        var e = Emp(2500m);
+        // July: base 2111.64 -> 138.95 + 46.46 + 29.56 + 8.45 + 67.57 = 290.99; tax (2500 - 290.99) x 10% = 220.90; net 1988.11.
+        AssertEmployeeSide(PayrollCalculator.Calculate(e, Company(), 2026, 7, []), 2111.64m, 290.99m, 220.90m, 1988.11m);
+        // August: base 2300 -> 151.34 + 50.60 + 32.20 + 9.20 + 73.60 = 316.94; tax 218.31; net 1964.75.
+        AssertEmployeeSide(PayrollCalculator.Calculate(e, Company(), 2026, 8, []), 2300m, 316.94m, 218.31m, 1964.75m);
+    }
+
+    [Theory]
+    [InlineData(2300.00, 2300.00)]
+    [InlineData(2300.01, 2300.00)]
+    [InlineData(2299.99, 2299.99)]
+    public void Insurable_income_at_the_August_2026_cap_boundary(double salary, double expected)
+    {
+        var p = PayrollCalculator.Calculate(Emp((decimal)salary), Company(), 2026, 8, []);
+        Assert.Equal((decimal)expected, p.InsurableIncome);
+    }
+
+    [Fact]
+    public void Rates_are_refused_outside_the_verified_periods()
+    {
+        // 2027: the minimum wage is confirmed, but the 2027 social security budget is not, so nothing is calculated.
+        var ex2027 = Assert.Throws<RegulatoryDataMissingException>(() => PayrollRates.For(new DateOnly(2027, 1, 31)));
+        Assert.Contains("01.2027", ex2027.Message);
+        Assert.Throws<RegulatoryDataMissingException>(() => PayrollRates.For(new DateOnly(2024, 12, 31)));
+        Assert.Throws<RegulatoryDataMissingException>(() => PayrollCalculator.Calculate(Emp(2000m), Company(), 2027, 1, []));
+        Assert.Equal(new DateOnly(2026, 12, 31), PayrollRates.For(new DateOnly(2026, 12, 31)).ValidTo);
+        Assert.Equal(new DateOnly(2026, 7, 31), PayrollRates.For(new DateOnly(2026, 7, 31)).ValidTo);
+        Assert.All(PayrollRates.All, r => Assert.False(string.IsNullOrWhiteSpace(r.Source)));
+    }
+
+    [Fact]
+    public void Minimum_wage_by_period()
+    {
+        Assert.Equal(550.66m, MinimumWage.For(new DateOnly(2025, 12, 31)).Monthly);
+        Assert.Equal((620.20m, (decimal?)3.74m), (MinimumWage.For(new DateOnly(2026, 1, 1)).Monthly, MinimumWage.For(new DateOnly(2026, 12, 31)).Hourly));
+        Assert.Equal((660m, (decimal?)3.98m), (MinimumWage.For(new DateOnly(2027, 1, 1)).Monthly, MinimumWage.For(new DateOnly(2027, 1, 1)).Hourly));
+        Assert.Contains("ПМС № 235", MinimumWage.For(new DateOnly(2027, 6, 1)).Source);
+        Assert.Throws<RegulatoryDataMissingException>(() => MinimumWage.For(new DateOnly(2028, 1, 1)));
+        Assert.Throws<RegulatoryDataMissingException>(() => MinimumWage.For(new DateOnly(2024, 12, 31)));
+    }
+
+    [Fact]
+    public void Hiring_checks_the_minimum_wage_of_the_start_date_and_of_today()
+    {
+        var today = new DateOnly(2026, 12, 18);
+        Assert.Contains(PayrollService.MinimumWageErrors(Emp(620.19m, new DateOnly(2026, 3, 1)), new DateOnly(2026, 3, 1), today), m => m.Contains("620,20") || m.Contains("620.20"));
+        Assert.Empty(PayrollService.MinimumWageErrors(Emp(620.20m, new DateOnly(2026, 3, 1)), new DateOnly(2026, 3, 1), today));
+        // Hired in 2027: 660 applies.
+        Assert.NotEmpty(PayrollService.MinimumWageErrors(Emp(659.99m, new DateOnly(2027, 2, 1)), new DateOnly(2027, 2, 1), today));
+        Assert.Empty(PayrollService.MinimumWageErrors(Emp(660m, new DateOnly(2027, 2, 1)), new DateOnly(2027, 2, 1), today));
+        // Hired in 2025 at 560 (above 550.66): fine for a contract that ended in 2025, refused for one still running today.
+        var ended = Emp(560m, new DateOnly(2025, 3, 1));
+        ended.EndDate = new DateOnly(2025, 12, 31);
+        Assert.Empty(PayrollService.MinimumWageErrors(ended, ended.StartDate, today));
+        Assert.NotEmpty(PayrollService.MinimumWageErrors(Emp(560m, new DateOnly(2025, 3, 1)), new DateOnly(2025, 3, 1), today));
+        // A start date without a verified minimum wage is refused instead of using another year's figure.
+        Assert.Contains(PayrollService.MinimumWageErrors(Emp(5000m, new DateOnly(2028, 1, 3)), new DateOnly(2028, 1, 3), today), m => m.Contains("Няма потвърдена"));
+    }
+
+    [Fact]
+    public async Task Payroll_stops_when_a_salary_is_below_the_new_minimum_wage()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new PayrollService(t.Db, t.Ledger);
+        // Hired in 2025 at 600 (legal then), written directly as an old record; the 2026 minimum is 620.20.
+        var e = Emp(600m, new DateOnly(2025, 1, 1));
+        e.CompanyId = t.Company.Id;
+        t.Db.Employees.Add(e);
+        await t.Db.SaveChangesAsync();
+        var ex = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.CalculateAsync(t.Company.Id, 2026, 3));
+        Assert.Contains(ex.Errors, m => m.Contains("под минималната работна заплата") && (m.Contains("620,20") || m.Contains("620.20")));
+        Assert.False(await t.Db.PayrollRuns.AnyAsync());
+    }
+
+    [Fact]
+    public async Task Payroll_for_an_unsupported_year_is_refused_with_a_clear_message()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new PayrollService(t.Db, t.Ledger);
+        var e = Emp(2000m);
+        e.CompanyId = t.Company.Id;
+        await svc.SaveEmployeeAsync(e);
+        var ex = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.CalculateAsync(t.Company.Id, 2027, 1));
+        Assert.Contains(ex.Errors, m => m.Contains("Няма потвърдени осигурителни ставки") && m.Contains("2027"));
+        Assert.False(await t.Db.PayrollRuns.AnyAsync());
+    }
+
+    [Fact]
+    public async Task A_missing_minimum_insurable_income_table_stops_the_payroll()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new PayrollService(t.Db, t.Ledger);
+        var e = Emp(2000m, manualMod: false);
+        e.CompanyId = t.Company.Id;
+        await svc.SaveEmployeeAsync(e);
+        // March 2026: no verified table in AccAI and nothing entered by hand.
+        var ex = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.CalculateAsync(t.Company.Id, 2026, 3));
+        Assert.Contains(ex.Errors, m => m.Contains("няма проверена таблица"));
+        // August 2026: the table applies but the codes are missing.
+        ex = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.CalculateAsync(t.Company.Id, 2026, 8));
+        Assert.Contains(ex.Errors, m => m.Contains("НКПД"));
+
+        // A manual value needs its source.
+        e.MinimumInsurableIncomeOverride = 700m;
+        var save = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.SaveEmployeeAsync(e));
+        Assert.Contains(save.Errors, m => m.Contains("източника"));
+        e.MinimumInsurableIncomeSource = "ЗБДОО 2026, приложение № 1, КИД 69.20, група 2";
+        await svc.SaveEmployeeAsync(e);
+        var run = await svc.CalculateAsync(t.Company.Id, 2026, 3);
+        Assert.Single(run.Payslips);
+    }
+
+    [Fact]
+    public void Part_time_employee_is_insured_on_the_prorated_minimum_insurable_income()
+    {
+        // August 2026, КИД 69.20, НКПД group 2: appendix 1A = 826. Four hours a day: МОД 413, gross 700 x 4/8 = 350.
+        var e = Emp(700m, hours: 4, nkpd: "24111001", manualMod: false);
+        var p = PayrollCalculator.Calculate(e, Company("6920"), 2026, 8, []);
+        Assert.Equal(350m, p.Gross);
+        // Base 413 -> 27.18 + 9.09 + 5.78 + 1.65 + 13.22 = 56.92; tax (350 - 56.92) x 10% = 29.31; net 263.77.
+        AssertEmployeeSide(p, 413m, 56.92m, 29.31m, 263.77m);
+    }
+
+    [Fact]
+    public void Full_time_salary_below_the_activity_minimum_is_insured_on_the_minimum()
+    {
+        // August 2026, group 2, 826 > gross 700. Base 826 -> 54.35 + 18.17 + 11.56 + 3.30 + 26.43 = 113.81; tax 58.62; net 527.57.
+        var p = PayrollCalculator.Calculate(Emp(700m, nkpd: "24111001", manualMod: false), Company("6920"), 2026, 8, []);
+        AssertEmployeeSide(p, 826m, 113.81m, 58.62m, 527.57m);
+    }
+
+    [Fact]
+    public void Contract_terminated_mid_month_is_paid_only_for_days_under_contract()
+    {
+        // March 2026 has 21 working days (3 March is a holiday). Contract ends Friday 13 March: 9 working days.
+        var e = Emp(2100m);
+        e.EndDate = new DateOnly(2026, 3, 13);
+        var p = PayrollCalculator.Calculate(e, Company(), 2026, 3, []);
+        Assert.Equal((9, 12), (p.DaysWorked, p.DaysOutsideContract));
+        Assert.Equal(900m, p.Gross); // 2100 / 21 x 9
+        // МОД 620.20 x 9/21 = 265.80 < 900. Base 900 -> 59.22 + 19.80 + 12.60 + 3.60 + 28.80 = 124.02; tax 77.60; net 698.38.
+        AssertEmployeeSide(p, 900m, 124.02m, 77.60m, 698.38m);
+    }
+
+    [Fact]
+    public void Manual_minimum_insurable_income_below_the_minimum_wage_is_refused()
+    {
+        var e = Emp(2000m);
+        e.MinimumInsurableIncomeOverride = 600m;
+        var ex = Assert.Throws<RegulatoryDataMissingException>(() => PayrollCalculator.Calculate(e, Company(), 2026, 3, []));
+        Assert.Contains("под минималната работна заплата", ex.Message);
+    }
+}

@@ -504,6 +504,12 @@ namespace AccAI.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<decimal?>("MinimumInsurableIncomeOverride")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MinimumInsurableIncomeSource")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("NkpdCode")
                         .IsRequired()
                         .HasColumnType("TEXT");

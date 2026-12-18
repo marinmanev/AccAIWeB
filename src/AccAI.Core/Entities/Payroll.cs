@@ -27,6 +27,13 @@ public class Employee
     public int AnnualLeaveDays { get; set; } = 20;
     public string? Iban { get; set; }
     public string Address { get; set; } = "";
+    /// <summary>
+    /// Minimum monthly insurable income (МОД) for full time, entered by the accountant from the applicable appendix of the
+    /// State Social Security Budget Act for a period for which AccAI has no verified table. Used only when no table applies.
+    /// </summary>
+    public decimal? MinimumInsurableIncomeOverride { get; set; }
+    /// <summary>Where the manual МОД comes from: act, appendix, КИД row and qualification group.</summary>
+    public string? MinimumInsurableIncomeSource { get; set; }
 
     public string FullName => string.Join(" ", new[] { FirstName, MiddleName, LastName }.Where(s => !string.IsNullOrWhiteSpace(s)));
     public bool IsActiveOn(DateOnly d) => StartDate <= d && (EndDate is null || EndDate >= d);

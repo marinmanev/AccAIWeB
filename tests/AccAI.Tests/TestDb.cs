@@ -22,6 +22,10 @@ public sealed class TestDb : IAsyncDisposable
     public ContactService Contacts { get; }
     public AccountService Accounts { get; }
 
+    /// <summary>МОД entered by hand for months without a verified table (equal to the 2026 minimum wage, a safe lower bound).</summary>
+    public const decimal ManualMinimumInsurableIncome = 620.20m;
+    public const string ManualMinimumInsurableIncomeSource = "Въведено ръчно за теста: приложение № 1 към ЗБДОО 2026, КИД 69.20, група 2";
+
     public static string? PostgresServer => Environment.GetEnvironmentVariable("ACCAI_TEST_POSTGRES");
 
     private TestDb(ICurrentUser? user = null)

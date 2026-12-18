@@ -29,6 +29,7 @@
         <button disabled="@(_run == null)" @onclick="ExcelAsync">Експорт в Excel</button>
         <span class="muted">@(_run is null ? "Не е изчислена." : posted ? "Осчетоводена." : "Чернова: проверете и осчетоводете.")</span>
     </div>
+    <p class="muted small" data-testid="payroll-normative">@NormativeText()</p>
     <div class="table-wrap">
         <table class="grid">
             <thead><tr><th>Служител</th><th class="num">Раб. дни</th><th class="num">Отраб.</th><th class="num">Отпуск</th><th class="num">Болничен</th><th class="num">Основна</th><th class="num">Стаж</th>
@@ -172,7 +173,10 @@ else
                 <label>Стаж преди (години)<input type="number" step="0.1" @bind="_employee.PriorExperienceYears" /></label>
                 <label>% за година стаж<input type="number" step="0.1" @bind="_employee.ExperiencePercentPerYear" /></label>
                 <label>Дни отпуск<input type="number" @bind="_employee.AnnualLeaveDays" /></label>
+                <label>Мин. осигурителен доход (ръчно, само без таблица)<input type="number" step="0.01" @bind="_employee.MinimumInsurableIncomeOverride" /></label>
+                <label>Източник на МОД (закон, приложение, КИД, група)<input @bind="_employee.MinimumInsurableIncomeSource" /></label>
             </div>
+            <p class="muted small">AccAI има проверена таблица на минималните осигурителни доходи само за 01.08–31.12.2026 г. (приложение № 1А към ЗБДОО 2026). За другите периоди въведете МОД за дейността и квалификационната група на служителя с източника; без него ведомостта не се изчислява.</p>
         </ChildContent>
         <Footer>
             <button class="primary" disabled="@Busy" @onclick="SaveEmployeeAsync">Запиши</button>
@@ -221,7 +225,30 @@ else
         NkpdCode = e.NkpdCode, ContractNumber = e.ContractNumber, StartDate = e.StartDate, EndDate = e.EndDate, BaseSalary = e.BaseSalary,
         HoursPerDay = e.HoursPerDay, PriorExperienceYears = e.PriorExperienceYears, ExperiencePercentPerYear = e.ExperiencePercentPerYear,
         AnnualLeaveDays = e.AnnualLeaveDays, Iban = e.Iban, Address = e.Address,
+        MinimumInsurableIncomeOverride = e.MinimumInsurableIncomeOverride, MinimumInsurableIncomeSource = e.MinimumInsurableIncomeSource,
     };
+
+    /// <summary>Which verified normative period the selected month uses, or why it cannot be calculated.</summary>
+    private string NormativeText()
+    {
+        if (_year < 2000 || _month is < 1 or > 12) return "";
+        var start = new DateOnly(_year, _month, 1);
+        var end = start.AddMonths(1).AddDays(-1);
+        var parts = new List<string>();
+        try
+        {
+            var r = AccAI.Core.Payroll.PayrollRates.For(end);
+            parts.Add($"Осигурителни ставки и максимален осигурителен доход {r.MaxInsurableIncome:N2} € – в сила {r.ValidFrom:dd.MM.yyyy}–{r.ValidTo:dd.MM.yyyy} ({r.Source}).");
+        }
+        catch (AccAI.Core.Payroll.RegulatoryDataMissingException ex) { parts.Add("Блокиращо: " + ex.Message); }
+        try
+        {
+            var w = AccAI.Core.Payroll.MinimumWage.For(start);
+            parts.Add($"Минимална работна заплата {w.Monthly:N2} € от {w.ValidFrom:dd.MM.yyyy} ({w.Source}).");
+        }
+        catch (AccAI.Core.Payroll.RegulatoryDataMissingException ex) { parts.Add("Блокиращо: " + ex.Message); }
+        return string.Join(" ", parts);
+    }
 
     protected override async Task LoadAsync()
     {

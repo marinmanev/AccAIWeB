@@ -65,9 +65,11 @@ public static class PayrollCalculator
 
         // Employer-paid sick remuneration under КСО art. 40(5) is included in insurable income.
         // Apply the activity/qualification minimum proportionally to hours and insured working days.
-        var minimumMonthly = PayrollRates.MinimumInsurableIncome(company.ActivityCode, e.NkpdCode, monthEnd, e.Position);
-        var minimumForMonth = minimumMonthly is null || workingDays.Count == 0 ? 0m :
-            minimumMonthly.Value * e.HoursPerDay / 8m * (p.DaysWorked + p.PaidLeaveDays + p.SickDaysEmployer) / workingDays.Count;
+        // A missing table stops the calculation instead of silently leaving out the threshold.
+        var (minimumMonthly, _) = PayrollRates.MinimumInsurableIncomeFor(company.ActivityCode, e.NkpdCode, monthEnd, e.Position,
+            e.MinimumInsurableIncomeOverride, e.MinimumInsurableIncomeSource, e.FullName);
+        var minimumForMonth = workingDays.Count == 0 ? 0m :
+            minimumMonthly * e.HoursPerDay / 8m * (p.DaysWorked + p.PaidLeaveDays + p.SickDaysEmployer) / workingDays.Count;
         p.InsurableIncome = Math.Min(Math.Max(p.Gross, minimumForMonth), rates.MaxInsurableIncome);
         var old = BulgarianIds.BirthDateFromEgn(e.Egn) is { Year: < 1960 };
         var b = p.InsurableIncome;

@@ -527,6 +527,12 @@ namespace AccAI.Data.Postgres.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<decimal?>("MinimumInsurableIncomeOverride")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("MinimumInsurableIncomeSource")
+                        .HasColumnType("text");
+
                     b.Property<string>("NkpdCode")
                         .IsRequired()
                         .HasColumnType("text");
