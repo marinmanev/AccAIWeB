@@ -12,6 +12,12 @@ public sealed record TaxLossRegisterRow(
     decimal RemainingAmount, int LastEligibleYear, bool EligibleForSelectedYear,
     bool GeneratedBySystem, string? Note);
 
+public sealed record TaxResearchDevelopmentExpenseRow(
+    int Id, int Year, string Description, ResearchDevelopmentActivityKind ActivityKind,
+    decimal Amount, bool IsContracted, bool MarketTermsConfirmed, bool HasPublicFinancialAid,
+    bool OtherRequirementsConfirmed, bool CapitalizedAsIntangibleAsset,
+    bool QualifiesForArt69Paragraph1, decimal AdditionalReduction, string? EvidenceReference);
+
 /// <summary>Year-end closing (годишно приключване), corporate tax and the annual financial statements.</summary>
 public class ClosingService(AccAIDbContext db, LedgerService ledger)
 {
@@ -60,6 +66,82 @@ public class ClosingService(AccAIDbContext db, LedgerService ledger)
                 Math.Max(x.Amount - applied, 0) > 0 && TaxLossCalculator.IsEligibleForYear(forYear, x.OriginYear),
                 x.GeneratedBySystem, x.Note);
         }).ToList();
+    }
+
+    public Task<List<TaxResearchDevelopmentExpenseRow>> ResearchDevelopmentExpensesAsync(int companyId, int year) =>
+        db.TaxResearchDevelopmentExpenses.AsNoTracking()
+            .Where(x => x.CompanyId == companyId && x.Year == year)
+            .OrderBy(x => x.Id)
+            .Select(x => new TaxResearchDevelopmentExpenseRow(
+                x.Id, x.Year, x.Description, x.ActivityKind, x.Amount, x.IsContracted,
+                x.MarketTermsConfirmed, x.HasPublicFinancialAid, x.OtherRequirementsConfirmed,
+                x.CapitalizedAsIntangibleAsset, x.QualifiesForArt69Paragraph1,
+                x.QualifiesForArt69Paragraph1 ? decimal.Round(x.Amount * 0.25m, 2, MidpointRounding.AwayFromZero) : 0m,
+                x.EvidenceReference))
+            .ToListAsync();
+
+    public async Task<TaxResearchDevelopmentExpense> SaveResearchDevelopmentExpenseAsync(TaxResearchDevelopmentExpense expense)
+    {
+        var errors = new List<string>();
+        if (expense.CompanyId == 0) errors.Add("Изберете фирма за разхода за НИД.");
+        if (expense.Year < 2000 || expense.Year > DateTime.Today.Year)
+            errors.Add("Данъчната година за разхода за НИД е невалидна.");
+        if (string.IsNullOrWhiteSpace(expense.Description))
+            errors.Add("Въведете описание на проекта/разхода за НИД.");
+        if (expense.Amount <= 0)
+            errors.Add("Размерът на разхода за НИД трябва да е положителен.");
+        if (!Enum.IsDefined(typeof(ResearchDevelopmentActivityKind), expense.ActivityKind))
+            errors.Add("Изберете валиден вид научноизследователска/развойна дейност.");
+        if (expense.IsContracted && !expense.MarketTermsConfirmed)
+            errors.Add("За възложена с договор НИД потвърдете, че възлагането е при пазарни условия, или не заявявайте допълнителното намаление.");
+        if (await db.FiscalYears.AnyAsync(f => f.CompanyId == expense.CompanyId && f.Year == expense.Year && f.IsClosed))
+            errors.Add("Финансовата година е приключена. Отворете я, преди да променяте разходите за НИД.");
+
+        var existing = await db.TaxResearchDevelopmentExpenses.SingleOrDefaultAsync(x =>
+            x.Id == expense.Id && x.CompanyId == expense.CompanyId);
+        if (expense.Id != 0 && existing is null) errors.Add("Записът за разхода за НИД не е намерен.");
+        if (errors.Count > 0) throw new ValidationFailedException(errors);
+
+        if (existing is null)
+            db.TaxResearchDevelopmentExpenses.Add(expense);
+        else
+        {
+            existing.Year = expense.Year;
+            existing.Description = expense.Description.Trim();
+            existing.ActivityKind = expense.ActivityKind;
+            existing.Amount = expense.Amount;
+            existing.IsContracted = expense.IsContracted;
+            existing.MarketTermsConfirmed = expense.MarketTermsConfirmed;
+            existing.HasPublicFinancialAid = expense.HasPublicFinancialAid;
+            existing.OtherRequirementsConfirmed = expense.OtherRequirementsConfirmed;
+            existing.CapitalizedAsIntangibleAsset = expense.CapitalizedAsIntangibleAsset;
+            existing.EvidenceReference = expense.EvidenceReference;
+            expense = existing;
+        }
+        expense.Description = expense.Description.Trim();
+        await db.SaveChangesAsync();
+        return expense;
+    }
+
+    public async Task DeleteResearchDevelopmentExpenseAsync(int companyId, int id)
+    {
+        var expense = await db.TaxResearchDevelopmentExpenses.SingleOrDefaultAsync(x =>
+            x.Id == id && x.CompanyId == companyId)
+            ?? throw new ValidationFailedException(new[] { "Записът за разхода за НИД не е намерен." });
+        if (await db.FiscalYears.AnyAsync(f => f.CompanyId == companyId && f.Year == expense.Year && f.IsClosed))
+            throw new ValidationFailedException(new[] { "Финансовата година е приключена. Отворете я, преди да изтривате разходи за НИД." });
+        db.TaxResearchDevelopmentExpenses.Remove(expense);
+        await db.SaveChangesAsync();
+    }
+
+    private async Task<decimal> ResearchDevelopmentReductionAsync(int companyId, int year)
+    {
+        var expenses = await db.TaxResearchDevelopmentExpenses
+            .Where(x => x.CompanyId == companyId && x.Year == year)
+            .ToListAsync();
+        var eligibleBase = expenses.Where(x => x.QualifiesForArt69Paragraph1)
+            .Sum(x => x.Amount);
+        return decimal.Round(eligibleBase * 0.25m, 2, MidpointRounding.AwayFromZero);
     }
 
     /// <summary>Registers a verified opening tax-loss balance from a prior year.</summary>
@@ -142,10 +224,11 @@ public class ClosingService(AccAIDbContext db, LedgerService ledger)
             accounting += r.AccumulatedAccounting - (b?.AccumulatedAccounting ?? 0);
             tax += r.AccumulatedTax - (b?.AccumulatedTax ?? 0);
         }
-        var taxResult = beforeTax + accounting - tax + inputs.OtherIncreases - inputs.OtherDecreases;
+        var rdReduction = await ResearchDevelopmentReductionAsync(companyId, year);
+        var taxResult = beforeTax + accounting - tax + inputs.OtherIncreases - inputs.OtherDecreases - rdReduction;
         var lossCarryForward = await CalculateTaxLossCarryForwardAsync(companyId, year, Math.Max(taxResult, 0));
         return new TaxComputation(beforeTax, accounting, tax, inputs.OtherIncreases, inputs.OtherDecreases,
-            lossCarryForward.AvailableLosses, lossCarryForward);
+            lossCarryForward.AvailableLosses, lossCarryForward, rdReduction);
     }
 
     /// <summary>
