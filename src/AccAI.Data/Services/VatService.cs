@@ -38,7 +38,13 @@ public class VatService(AccAIDbContext db)
     /// </summary>
     public async Task<VatTurnoverOverview> AnnualTurnoverAsync(int companyId, int year)
     {
-        if (year < 2000) throw new ValidationFailedException(new[] { "Изберете валидна година." });
+        try { _ = VatTurnoverCalculator.ThresholdForYear(year); }
+        catch (ArgumentOutOfRangeException)
+        {
+            throw new ValidationFailedException(new[] {
+                "Калкулаторът на годишния праг е наличен за 2026–2029 г. Проверете отделно преходния режим за 2025 г. и актуализирайте прага за следващи години."
+            });
+        }
         var start = new DateOnly(year, 1, 1);
         var end = new DateOnly(year, 12, 31);
         var documents = await db.Documents.AsNoTracking().Include(d => d.Lines)
