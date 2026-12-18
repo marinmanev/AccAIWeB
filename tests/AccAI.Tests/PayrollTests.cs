@@ -74,6 +74,31 @@ public class PayrollTests
     }
 
     [Fact]
+    public void Paid_and_unpaid_leave_are_counted_separately_and_payroll_totals_reconcile()
+    {
+        var employee = Emp();
+        var workingDays = WorkCalendar.WorkingDays(2026, 3);
+        var paidLeaveDay = workingDays[0];
+        var unpaidLeaveDay = workingDays[1];
+        var absences = new[]
+        {
+            new Absence { EmployeeId = employee.Id, Type = AbsenceType.PaidLeave, From = paidLeaveDay, To = paidLeaveDay },
+            new Absence { EmployeeId = employee.Id, Type = AbsenceType.UnpaidLeave, From = unpaidLeaveDay, To = unpaidLeaveDay },
+        };
+
+        var payslip = PayrollCalculator.Calculate(employee, Company(), 2026, 3, absences);
+
+        Assert.Equal(workingDays.Count, payslip.WorkingDays);
+        Assert.Equal(workingDays.Count - 2, payslip.DaysWorked);
+        Assert.Equal(1, payslip.PaidLeaveDays);
+        Assert.Equal(1, payslip.UnpaidDays);
+        Assert.Equal(0, payslip.DaysOutsideContract);
+        Assert.Equal(payslip.BasePay + payslip.ExperiencePay + payslip.LeavePay + payslip.SickPay + payslip.Bonus, payslip.Gross);
+        Assert.Equal(payslip.Gross - payslip.EmployeeContributions, payslip.TaxableIncome);
+        Assert.Equal(payslip.Gross - payslip.EmployeeContributions - payslip.IncomeTax, payslip.Net);
+    }
+
+    [Fact]
     public async Task PostingPayrollAndDeclarations()
     {
         await using var t = await TestDb.CreateAsync();
