@@ -1085,6 +1085,8 @@ namespace AccAI.Data.Migrations
                     b.HasIndex("CompanyId", "Year", "TaxLossCarryForwardId")
                         .IsUnique();
 
+                    b.HasIndex("TaxLossCarryForwardId");
+
                     b.ToTable("TaxLossApplications");
                 });
 
