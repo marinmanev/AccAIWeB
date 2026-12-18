@@ -194,7 +194,12 @@ public class VatTests
             VatExemptionReason = first.Rate == 0 ? "чл. 113, ал. 9 ЗДДС" : null,
         };
         foreach (var (price, rate) in new[] { first }.Concat(second is { } s ? new[] { s } : Array.Empty<(decimal, decimal)>()))
-            doc.Lines.Add(new DocumentLine { Description = "Услуга", Quantity = 1, UnitPrice = price, VatRate = rate, AccountId = account.Id });
+            doc.Lines.Add(new DocumentLine
+            {
+                Description = "Услуга", Quantity = 1, UnitPrice = price, VatRate = rate,
+                ReducedVatCategory = rate == 9m ? ReducedVatCategory.BooksAndPeriodicals : ReducedVatCategory.None,
+                AccountId = account.Id,
+            });
         return doc;
     }
 
