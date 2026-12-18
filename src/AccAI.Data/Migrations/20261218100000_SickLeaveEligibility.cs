@@ -15,10 +15,10 @@ namespace AccAI.Data.Migrations
                 nullable: false,
                 defaultValue: 0);
 
-            migrationBuilder.AddColumn<int>(
+            migrationBuilder.AddColumn<decimal>(
                 name: "SicknessInsuranceServiceMonthsAtStart",
                 table: "Absences",
-                type: "INTEGER",
+                type: "TEXT",
                 nullable: true);
         }
 
