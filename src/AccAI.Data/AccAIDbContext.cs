@@ -53,6 +53,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     public DbSet<TaxLossCarryForward> TaxLossCarryForwards => Set<TaxLossCarryForward>();
     public DbSet<TaxLossApplication> TaxLossApplications => Set<TaxLossApplication>();
     public DbSet<TaxResearchDevelopmentExpense> TaxResearchDevelopmentExpenses => Set<TaxResearchDevelopmentExpense>();
+    public DbSet<TaxResearchDevelopmentExpense> TaxResearchDevelopmentExpenses => Set<TaxResearchDevelopmentExpense>();
 
     public string CurrentUserName => _user.UserName;
 
@@ -66,6 +67,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
         typeof(Item), typeof(Warehouse), typeof(StockMovement), typeof(FixedAsset), typeof(DepreciationRun),
         typeof(Payment), typeof(VatReturn), typeof(Employee), typeof(PayrollRun),
         typeof(TaxLossCarryForward), typeof(TaxLossApplication),
+        typeof(TaxResearchDevelopmentExpense),
         typeof(TaxResearchDevelopmentExpense),
     ];
 
