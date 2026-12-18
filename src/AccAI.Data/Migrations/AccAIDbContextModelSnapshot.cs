@@ -575,6 +575,24 @@ namespace AccAI.Data.Migrations
                     b.Property<DateOnly>("AcquisitionDate")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("AiHpcEvidenceReference")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("AiHpcNewAndUnused")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("AiHpcOtherRegimeNotApplied")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AiHpcPurpose")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("AiHpcRegime")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AiHpcTechnicalSpecification")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("AssetAccountId")
                         .HasColumnType("INTEGER");
 

@@ -602,6 +602,24 @@ namespace AccAI.Data.Postgres.Migrations
                     b.Property<DateOnly>("AcquisitionDate")
                         .HasColumnType("date");
 
+                    b.Property<string>("AiHpcEvidenceReference")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("AiHpcNewAndUnused")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("AiHpcOtherRegimeNotApplied")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("AiHpcPurpose")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("AiHpcRegime")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("AiHpcTechnicalSpecification")
+                        .HasColumnType("text");
+
                     b.Property<int>("AssetAccountId")
                         .HasColumnType("integer");
 

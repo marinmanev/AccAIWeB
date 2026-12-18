@@ -24,8 +24,17 @@ public class FixedAssetService(AccAIDbContext db, LedgerService ledger)
         if (a.TaxCategory == TaxCategory.VI && a.TaxRateOverride is null) errors.Add("За категория VI въведете данъчна норма според срока на правото.");
         if (a.IsElectricVehicle && a.TaxCategory != TaxCategory.V)
             errors.Add("Белегът „електрически автомобил“ е приложим само за актив от данъчна категория V.");
-        if (a.TaxRateOverride is { } taxRate && (taxRate < 0 || taxRate > DepreciationCalculator.MaxTaxRate(a)))
-            errors.Add($"Данъчната норма не може да превишава законовия максимум {DepreciationCalculator.MaxTaxRate(a):0.##}% за избраната категория и дата на придобиване.");
+        errors.AddRange(DepreciationCalculator.AiHpcRegimeErrors(a));
+        if (a.TaxRateOverride is { } taxRate && (taxRate < 0 || taxRate > DepreciationCalculator.MaxAllowedTaxRate(a)))
+            errors.Add($"Данъчната норма не може да превишава законовия максимум {DepreciationCalculator.MaxAllowedTaxRate(a):0.##}% за избраната категория и дата на придобиване.");
+        if (!a.AiHpcRegime)
+        {
+            a.AiHpcPurpose = AiHpcPurpose.None;
+            a.AiHpcNewAndUnused = false;
+            a.AiHpcOtherRegimeNotApplied = false;
+        }
+        a.AiHpcTechnicalSpecification = string.IsNullOrWhiteSpace(a.AiHpcTechnicalSpecification) ? null : a.AiHpcTechnicalSpecification.Trim();
+        a.AiHpcEvidenceReference = string.IsNullOrWhiteSpace(a.AiHpcEvidenceReference) ? null : a.AiHpcEvidenceReference.Trim();
         var asset = await db.Accounts.FindAsync(a.AssetAccountId);
         if (asset == null || asset.Section != 2) errors.Add("Изберете сметка за дълготраен актив (раздел 2).");
         if (await db.FixedAssets.AnyAsync(x => x.CompanyId == a.CompanyId && x.Code == a.Code && x.Id != a.Id)) errors.Add("Инвентарният номер е зает.");
