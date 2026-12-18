@@ -34,8 +34,8 @@ namespace AccAI.Data.Migrations
                     b.Property<string>("Note")
                         .HasColumnType("TEXT");
 
-                    b.Property<int?>("SicknessInsuranceServiceMonthsAtStart")
-                        .HasColumnType("INTEGER");
+                    b.Property<decimal?>("SicknessInsuranceServiceMonthsAtStart")
+                        .HasColumnType("TEXT");
 
                     b.Property<int>("SickLeaveReason")
                         .HasColumnType("INTEGER");
