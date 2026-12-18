@@ -156,13 +156,17 @@ public class ClosingTests
             new AccAI.Core.Closing.TaxLossBalance(2, 2022, 100m),
         };
 
-        var atEnd = AccAI.Core.Closing.TaxLossCalculator.Calculate(2031, 100m, losses);
-        var afterEnd = AccAI.Core.Closing.TaxLossCalculator.Calculate(2032, 100m, losses);
+        var firstLossLastYear = AccAI.Core.Closing.TaxLossCalculator.Calculate(2031, 100m, losses);
+        var secondLossLastYear = AccAI.Core.Closing.TaxLossCalculator.Calculate(2032, 100m, losses);
+        var afterBothExpired = AccAI.Core.Closing.TaxLossCalculator.Calculate(2033, 100m, losses);
 
-        Assert.Equal(100m, atEnd.AvailableLosses);
-        Assert.Equal(100m, atEnd.Deducted);
-        Assert.Equal(0m, afterEnd.AvailableLosses);
-        Assert.Equal(0m, afterEnd.Deducted);
+        // A 2021 loss can be carried to 2031; a 2022 loss can be carried to 2032.
+        Assert.Equal(200m, firstLossLastYear.AvailableLosses);
+        Assert.Equal(70m, firstLossLastYear.Deducted);
+        Assert.Equal(100m, secondLossLastYear.AvailableLosses);
+        Assert.Equal(70m, secondLossLastYear.Deducted);
+        Assert.Equal(0m, afterBothExpired.AvailableLosses);
+        Assert.Equal(0m, afterBothExpired.Deducted);
     }
 
     [Fact]
