@@ -1126,6 +1126,53 @@ namespace AccAI.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("AccAI.Core.Entities.TaxResearchDevelopmentExpense", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ActivityKind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("CapitalizedAsIntangibleAsset")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EvidenceReference")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("HasPublicFinancialAid")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsContracted")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("MarketTermsConfirmed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("OtherRequirementsConfirmed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "Year");
+
+                    b.ToTable("TaxResearchDevelopmentExpenses");
+                });
+
             modelBuilder.Entity("AccAI.Core.Entities.User", b =>
                 {
                     b.Property<int>("Id")
