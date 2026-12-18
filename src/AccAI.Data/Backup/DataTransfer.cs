@@ -35,6 +35,7 @@ public static class DataTransfer
         ("Absences", [("EmployeeId", "Employees")]),
         ("Documents", [("CompanyId", "Companies"), ("ContactId", "Contacts"), ("RelatedDocumentId", "Documents"),
             ("JournalEntryId", "JournalEntries"), ("WarehouseId", "Warehouses")]),
+        ("VatTurnoverAdjustments", [("CompanyId", "Companies")]),
         ("DocumentLines", [("DocumentId", "Documents"), ("ItemId", "Items"), ("AccountId", "Accounts")]),
         ("JournalEntries", [("CompanyId", "Companies"), ("FiscalYearId", "FiscalYears"), ("DocumentId", "Documents"),
             ("ReversesEntryId", "JournalEntries")]),
