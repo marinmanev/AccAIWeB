@@ -66,6 +66,144 @@ public class VatTests
     }
 
     [Fact]
+    public void AnnualVatTurnoverCountsOnlyConfirmedIncludedItemsAndShowsReviewRange()
+    {
+        static Document Sale(string no, decimal baseAmount, VatTreatment treatment, VatTurnoverOverride mode = VatTurnoverOverride.Automatic) =>
+            new()
+            {
+                Id = int.Parse(no),
+                Direction = DocumentDirection.Sale,
+                Type = DocumentType.Invoice,
+                Status = DocumentStatus.Posted,
+                Number = no,
+                IssueDate = new DateOnly(2026, 2, 1),
+                TaxEventDate = new DateOnly(2026, 2, 1),
+                NetAmount = baseAmount,
+                VatTreatment = treatment,
+                VatTurnoverOverride = mode,
+                Lines = [new DocumentLine { VatRate = treatment == VatTreatment.Standard ? 20m : 0m }],
+            };
+
+        var docs = new[]
+        {
+            Sale("1", 30000m, VatTreatment.Standard),
+            Sale("2", 12000m, VatTreatment.IntraEuSupply),
+            Sale("3", 4000m, VatTreatment.EuServices),
+            Sale("4", 7000m, VatTreatment.Exempt),
+            Sale("5", 2000m, VatTreatment.DistanceSales),
+        };
+
+        var result = VatTurnoverCalculator.Calculate(2026, docs);
+
+        Assert.Equal(42000m, result.IncludedTurnover);
+        Assert.Equal(42000m, result.TurnoverLowerBound);
+        Assert.Equal(51000m, result.TurnoverUpperBound);
+        Assert.Equal(9000m, result.AmountRequiringReview);
+        Assert.Equal(2, result.ItemsRequiringReview);
+        Assert.False(result.ConfirmedThresholdExceeded);
+        Assert.False(result.PossibleThresholdExceeded);
+        Assert.Null(result.ApplicationDeadline);
+    }
+
+    [Fact]
+    public void AnnualVatTurnoverShowsPotentialThresholdCrossingWithoutTreatingReviewAsConfirmed()
+    {
+        var docs = new[]
+        {
+            new Document
+            {
+                Id = 1, Direction = DocumentDirection.Sale, Status = DocumentStatus.Posted,
+                Type = DocumentType.Invoice, Number = "1", TaxEventDate = new DateOnly(2026, 6, 10),
+                NetAmount = 48000m, VatTreatment = VatTreatment.Standard,
+                Lines = [new DocumentLine { VatRate = 20m }],
+            },
+            new Document
+            {
+                Id = 2, Direction = DocumentDirection.Sale, Status = DocumentStatus.Posted,
+                Type = DocumentType.Invoice, Number = "2", TaxEventDate = new DateOnly(2026, 6, 11),
+                NetAmount = 4000m, VatTreatment = VatTreatment.Exempt,
+            },
+        };
+
+        var result = VatTurnoverCalculator.Calculate(2026, docs);
+
+        Assert.Equal(48000m, result.IncludedTurnover);
+        Assert.Equal(48000m, result.TurnoverLowerBound);
+        Assert.Equal(52000m, result.TurnoverUpperBound);
+        Assert.False(result.ConfirmedThresholdExceeded);
+        Assert.True(result.PossibleThresholdExceeded);
+        Assert.Equal(new DateOnly(2026, 6, 11), result.PotentialExceedDate);
+        Assert.Null(result.RegistrationEffectiveDate);
+    }
+
+    [Fact]
+    public void AnnualVatTurnoverRecordsConfirmedExceedanceAndSevenDayFilingDeadline()
+    {
+        var docs = new[]
+        {
+            new Document
+            {
+                Id = 1, Direction = DocumentDirection.Sale, Status = DocumentStatus.Posted,
+                Type = DocumentType.Invoice, Number = "1", TaxEventDate = new DateOnly(2026, 7, 10),
+                NetAmount = 50000m, VatTreatment = VatTreatment.Standard,
+                Lines = [new DocumentLine { VatRate = 20m }],
+            },
+            new Document
+            {
+                Id = 2, Direction = DocumentDirection.Sale, Status = DocumentStatus.Posted,
+                Type = DocumentType.Invoice, Number = "2", TaxEventDate = new DateOnly(2026, 7, 11),
+                NetAmount = 2000m, VatTreatment = VatTreatment.IntraEuSupply,
+            },
+        };
+
+        var result = VatTurnoverCalculator.Calculate(2026, docs);
+
+        Assert.True(result.ConfirmedThresholdExceeded);
+        Assert.Equal(new DateOnly(2026, 7, 11), result.ConfirmedExceedDate);
+        Assert.Equal(new DateOnly(2026, 7, 12), result.RegistrationEffectiveDate);
+        Assert.Equal(new DateOnly(2026, 7, 18), result.ApplicationDeadline);
+        Assert.Equal(52000m, result.IncludedTurnover);
+        Assert.Equal(870m, result.ConfirmedExcess);
+    }
+
+    [Fact]
+    public void ManualTurnoverAdjustmentsRequireSeparateEvidenceAndAreCountedByTheirDate()
+    {
+        var adjustments = new[]
+        {
+            new VatTurnoverAdjustment
+            {
+                Id = 1, Date = new DateOnly(2026, 8, 1), Amount = 3000m,
+                Description = "Авансово плащане", Decision = VatTurnoverManualDecision.Include,
+                LegalBasis = "чл. 168в, ал. 8 ЗДДС", EvidenceReference = "Банково извлечение № 1",
+            },
+            new VatTurnoverAdjustment
+            {
+                Id = 2, Date = new DateOnly(2026, 8, 2), Amount = 1500m,
+                Description = "Спорна доставка", Decision = VatTurnoverManualDecision.RequiresReview,
+            },
+            new VatTurnoverAdjustment
+            {
+                Id = 3, Date = new DateOnly(2026, 8, 3), Amount = 500m,
+                Description = "Съпътстваща освободена доставка", Decision = VatTurnoverManualDecision.Exclude,
+                LegalBasis = "чл. 168в, ал. 2 ЗДДС", EvidenceReference = "Договор № 7",
+            },
+        };
+
+        var result = VatTurnoverCalculator.Calculate(2026, Array.Empty<Document>(), adjustments);
+
+        Assert.Equal(3000m, result.IncludedTurnover);
+        Assert.Equal(3000m, result.TurnoverLowerBound);
+        Assert.Equal(4500m, result.TurnoverUpperBound);
+        Assert.Equal(1500m, result.AmountRequiringReview);
+        Assert.Equal(1, result.ItemsRequiringReview);
+        Assert.Collection(result.Events,
+            x => Assert.Equal(1, x.AdjustmentId),
+            x => Assert.Equal(2, x.AdjustmentId),
+            x => Assert.Equal(3, x.AdjustmentId));
+    }
+
+    [Fact]
     public async Task IntraEuSupplyGoesToVies()
     {
         await using var t = await TestDb.CreateAsync();
