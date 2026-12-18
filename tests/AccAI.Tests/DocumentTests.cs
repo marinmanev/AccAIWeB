@@ -28,6 +28,15 @@ public class DocumentTests
     }
 
     [Fact]
+    public void Money_rounding_is_midpoint_away_from_zero()
+    {
+        Assert.Equal(1.01m, DocumentCalculator.Round(1.005m));
+        Assert.Equal(-1.01m, DocumentCalculator.Round(-1.005m));
+        Assert.Equal(1.00m, DocumentCalculator.Round(1.004m));
+        Assert.Equal(-1.00m, DocumentCalculator.Round(-1.004m));
+    }
+
+    [Fact]
     public void InvoiceNumbersAreTenDigits()
     {
         Assert.Equal("0000000001", InvoiceNumber.Next(null));
