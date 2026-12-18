@@ -163,10 +163,12 @@ public static class FinancialStatements
 public sealed record TaxComputation(
     decimal AccountingResult, decimal AccountingDepreciation, decimal TaxDepreciation,
     decimal OtherIncreases, decimal OtherDecreases, decimal LossesCarriedForward,
-    TaxLossCarryForwardResult? LossCarryForward = null)
+    TaxLossCarryForwardResult? LossCarryForward = null,
+    decimal ResearchDevelopmentReduction = 0m)
 {
     public const decimal Rate = 10m;
-    public decimal TaxResult => AccountingResult + AccountingDepreciation - TaxDepreciation + OtherIncreases - OtherDecreases;
+    public decimal TaxResult => AccountingResult + AccountingDepreciation - TaxDepreciation +
+        OtherIncreases - OtherDecreases - ResearchDevelopmentReduction;
     /// <summary>Loss deductions use the statutory vintage schedule when one is supplied.</summary>
     public decimal TaxableProfit => LossCarryForward?.TaxableProfit ?? Math.Max(TaxResult - Math.Max(LossesCarriedForward, 0), 0);
     public decimal LossesApplied => LossCarryForward?.Deducted ?? Math.Max(LossesCarriedForward, 0);
