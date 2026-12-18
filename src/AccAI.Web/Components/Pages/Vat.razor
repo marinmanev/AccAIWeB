@@ -2,6 +2,7 @@
 @inherits AppPage
 @using System.IO.Compression
 @using AccAI.Core.Vat
+@using AccAI.Core.Entities
 @using AccAI.Printing
 <PageTitle>ДДС · AccAI</PageTitle>
 <h1>ДДС: дневници и справка-декларация</h1>
@@ -19,6 +20,130 @@
         <button disabled="@(_data is not { Filed: not null } || Busy)" @onclick="ReopenAsync">Отвори периода</button>
     }
 </div>
+
+@if (_turnover != null)
+{
+    var t = _turnover;
+    <section class="card" style="margin-top:16px">
+        <h2>Годишен оборот за задължителна регистрация по ДДС · @_year г.</h2>
+        <p class="muted small">Национален праг: @Money(t.NationalThreshold). Изчислението е по чл. 168в ЗДДС и не променя автоматично регистрационния статус на фирмата.</p>
+        <div class="grid" style="grid-template-columns: repeat(auto-fit,minmax(180px,1fr)); gap:12px">
+            <div>
+                <span class="muted small">Потвърден включен оборот</span>
+                <h2>@Money(t.IncludedTurnover)</h2>
+            </div>
+            <div>
+                <span class="muted small">Долен / горен диапазон с неясните събития</span>
+                <h3>@Money(t.TurnoverLowerBound) – @Money(t.TurnoverUpperBound)</h3>
+            </div>
+            <div>
+                <span class="muted small">Остава до прага (потвърдено)</span>
+                <h3>@Money(t.RemainingToThreshold)</h3>
+            </div>
+            <div>
+                <span class="muted small">Събития за проверка</span>
+                <h3>@t.ItemsRequiringReview</h3>
+            </div>
+        </div>
+        <div style="background:var(--surface-2);border-radius:8px;height:10px;overflow:hidden;margin:12px 0">
+            <div style="height:10px;width:@Math.Clamp(t.IncludedTurnover / t.NationalThreshold * 100m,0m,100m).ToString("0.##",Bg)% ;background:var(--accent)"></div>
+        </div>
+        @if (t.ConfirmedThresholdExceeded)
+        {
+            <p class="notice error">
+                **Прагът е потвърдено превишен на @Date(t.ConfirmedExceedDate!.Value).**
+                Дата на действие по изчислението: @Date(t.RegistrationEffectiveDate!.Value).
+                Срок за подаване на заявление: до @Date(t.ApplicationDeadline!.Value) (7 дни).
+                Проверете данъчните събития и предприемете действие; AccAI не подава заявление автоматично.
+            </p>
+        }
+        else if (t.PossibleThresholdExceeded)
+        {
+            <p class="notice warn">
+                **Възможно е прагът да е превишен.** Потвърденият оборот е под прага, но горната граница с неразгледаните доставки го надхвърля.
+                Проверете маркираните събития, преди да решите дали има задължение за регистрация.
+            </p>
+        }
+        else
+        {
+            <p class="muted">По потвърдените събития прагът не е превишен. Проверете и всички ръчни/неясни събития по-долу.</p>
+        }
+        @if (_previousTurnover is { } previous && (previous.IncludedTurnover > previous.NationalThreshold || previous.PossibleThresholdExceeded))
+        {
+            <p class="notice warn">
+                Предходната календарна година (@(_year - 1)) има оборот над прага или неразгледани събития, които могат да го надхвърлят.
+                Проверете регистрационния статус и приложимостта на режима за малки предприятия.
+            </p>
+        }
+
+        @if (t.Events.Any(x => x.Decision == VatTurnoverDecision.RequiresReview))
+        {
+            <h3>Доставки и събития за счетоводна проверка</h3>
+            <div class="table-wrap">
+                <table class="grid">
+                    <thead><tr><th>Дата</th><th>Източник</th><th>Описание</th><th class="num">Основа</th><th>Причина</th></tr></thead>
+                    <tbody>
+                        @foreach (var item in t.Events.Where(x => x.Decision == VatTurnoverDecision.RequiresReview))
+                        {
+                            <tr>
+                                <td>@Date(item.Date)</td>
+                                <td>@(item.DocumentId is null ? "Ръчно събитие" : $"Документ № {item.DocumentId}")</td>
+                                <td>@item.Description</td>
+                                <td class="num">@Money(item.Amount)</td>
+                                <td>@item.Reason</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+        <h3>Ръчни оборотни събития извън фактурите</h3>
+        <p class="muted small">Използвайте за авансови плащания преди данъчно събитие, корекции или други събития, които не се виждат в продажбен документ. За включване/изключване се изисква законово основание и доказателство.</p>
+        @if (S.CanEdit)
+        {
+            <div class="form-grid three">
+                <label>Дата<input type="date" @bind="_turnoverDate" /></label>
+                <label>Данъчна основа / корекция (EUR)<input type="number" step="0.01" @bind="_turnoverAmount" /></label>
+                <label>Описание<input @bind="_turnoverDescription" /></label>
+                <label>Класификация
+                    <select @bind="_turnoverDecision">
+                        <option value="@VatTurnoverManualDecision.RequiresReview">Изисква проверка</option>
+                        <option value="@VatTurnoverManualDecision.Include">Включи</option>
+                        <option value="@VatTurnoverManualDecision.Exclude">Изключи</option>
+                    </select>
+                </label>
+                <label>Законова норма / основание<input @bind="_turnoverLegalBasis" /></label>
+                <label>Документ / доказателство<input @bind="_turnoverEvidence" /></label>
+            </div>
+            <button class="primary" disabled="@Busy" @onclick="AddTurnoverAdjustmentAsync">Добави оборотно събитие</button>
+        }
+        @if (t.Events.Any(x => x.AdjustmentId is not null))
+        {
+            <div class="table-wrap">
+                <table class="grid">
+                    <thead><tr><th>Дата</th><th>Описание</th><th class="num">Сума</th><th>Класификация</th><th>Доказателство</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var item in t.Events.Where(x => x.AdjustmentId is not null))
+                        {
+                            <tr>
+                                <td>@Date(item.Date)</td><td>@item.Description</td><td class="num">@Money(item.Amount)</td>
+                                <td>@VatTurnoverDecisionText(item.Decision)</td><td>@item.Reason</td>
+                                <td>
+                                    @if (S.CanEdit)
+                                    {
+                                        <button class="icon" title="Изтрий" disabled="@Busy" @onclick="() => DeleteTurnoverAdjustmentAsync(item.AdjustmentId!.Value)">✕</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
 @if (_data != null)
 {
     var f = _data.Figures;
@@ -83,6 +208,12 @@
     private sealed record ReturnLine(string Cell, string Name, decimal Amount);
 
     private VatPeriodData? _data;
+    private VatTurnoverOverview? _turnover;
+    private VatTurnoverOverview? _previousTurnover;
+    private DateOnly _turnoverDate = DateOnly.FromDateTime(DateTime.Today);
+    private decimal _turnoverAmount;
+    private string _turnoverDescription = "", _turnoverLegalBasis = "", _turnoverEvidence = "";
+    private VatTurnoverManualDecision _turnoverDecision = VatTurnoverManualDecision.RequiresReview;
     private int _tab;
     // Default to the previous month: that's the return due by the 14th.
     private int _month = DateTime.Today.AddMonths(-1).Month, _year = DateTime.Today.AddMonths(-1).Year;
@@ -104,7 +235,57 @@
         {
             var p = Period;
             _data = await S.Run(s => s.Vat.PrepareAsync(S.CompanyId, p, _coefficient));
+            _turnover = await S.Run(s => s.Vat.AnnualTurnoverAsync(S.CompanyId, _year));
+            _previousTurnover = _year > 2000
+                ? await S.Run(s => s.Vat.AnnualTurnoverAsync(S.CompanyId, _year - 1))
+                : null;
         });
+    }
+
+    public static string VatTurnoverDecisionText(VatTurnoverDecision decision) => decision switch
+    {
+        VatTurnoverDecision.Include => "Включено",
+        VatTurnoverDecision.Exclude => "Изключено",
+        VatTurnoverDecision.RequiresReview => "За проверка",
+        _ => decision.ToString(),
+    };
+
+    private async Task AddTurnoverAdjustmentAsync()
+    {
+        var adjustment = new VatTurnoverAdjustment
+        {
+            CompanyId = S.CompanyId,
+            Date = _turnoverDate,
+            Amount = _turnoverAmount,
+            Description = _turnoverDescription,
+            Decision = _turnoverDecision,
+            LegalBasis = _turnoverLegalBasis,
+            EvidenceReference = _turnoverEvidence,
+        };
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(s => s.Vat.SaveTurnoverAdjustmentAsync(adjustment));
+            }, "Оборотното събитие е записано."))
+        {
+            _turnoverAmount = 0;
+            _turnoverDescription = "";
+            _turnoverLegalBasis = "";
+            _turnoverEvidence = "";
+            _turnoverDecision = VatTurnoverManualDecision.RequiresReview;
+            await LoadAsync();
+        }
+    }
+
+    private async Task DeleteTurnoverAdjustmentAsync(int id)
+    {
+        if (!await ConfirmAsync("Изтриване на това оборотно събитие?")) return;
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(s => s.Vat.DeleteTurnoverAdjustmentAsync(S.CompanyId, id));
+            }, "Оборотното събитие е изтрито."))
+            await LoadAsync();
     }
 
     private static List<ReturnLine> Lines(VatReturnFigures f) =>
