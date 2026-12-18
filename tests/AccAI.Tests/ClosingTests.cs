@@ -89,6 +89,128 @@ public class ClosingTests
     }
 
     [Fact]
+    public void TaxLossesUseFiveYearsAndNoSeventyPercentCapThrough2026()
+    {
+        var losses = new[]
+        {
+            new AccAI.Core.Closing.TaxLossBalance(1, 2021, 90m),
+            new AccAI.Core.Closing.TaxLossBalance(2, 2022, 80m),
+            new AccAI.Core.Closing.TaxLossBalance(3, 2020, 500m), // expired before 31.12.2026
+        };
+
+        var result = AccAI.Core.Closing.TaxLossCalculator.Calculate(2026, 100m, losses);
+
+        Assert.Equal(170m, result.AvailableLosses);
+        Assert.Equal(100m, result.DeductionLimit);
+        Assert.Equal(100m, result.Deducted);
+        Assert.Equal(0m, result.TaxableProfit);
+        Assert.Equal(new[] { 1, 2 }, result.Usages.Select(x => x.TaxLossId));
+        Assert.Equal(new[] { 90m, 10m }, result.Usages.Select(x => x.Amount));
+    }
+
+    [Fact]
+    public void TaxLossesFrom2021RemainEligibleIn2027UnderTransitionBut2020LossDoesNot()
+    {
+        var losses = new[]
+        {
+            new AccAI.Core.Closing.TaxLossBalance(1, 2021, 500m),
+            new AccAI.Core.Closing.TaxLossBalance(2, 2020, 500m),
+            new AccAI.Core.Closing.TaxLossBalance(3, 2027, 500m), // cannot be used in its origin year
+        };
+
+        var result = AccAI.Core.Closing.TaxLossCalculator.Calculate(2027, 1000m, losses);
+
+        Assert.Equal(500m, result.AvailableLosses);
+        Assert.Equal(700m, result.DeductionLimit);
+        Assert.Equal(500m, result.Deducted);
+        Assert.Equal(500m, result.TaxableProfit);
+        Assert.Equal(new[] { 1 }, result.Usages.Select(x => x.TaxLossId));
+    }
+
+    [Fact]
+    public void TaxLossesAreUsedOldestFirstAndCappedAtSeventyPercentFrom2027()
+    {
+        var losses = new[]
+        {
+            new AccAI.Core.Closing.TaxLossBalance(4, 2024, 600m),
+            new AccAI.Core.Closing.TaxLossBalance(2, 2022, 400m),
+            new AccAI.Core.Closing.TaxLossBalance(3, 2023, 300m),
+        };
+
+        var result = AccAI.Core.Closing.TaxLossCalculator.Calculate(2027, 1000m, losses);
+
+        Assert.Equal(1300m, result.AvailableLosses);
+        Assert.Equal(700m, result.DeductionLimit);
+        Assert.Equal(700m, result.Deducted);
+        Assert.Equal(300m, result.TaxableProfit);
+        Assert.Equal(new[] { 2, 3 }, result.Usages.Select(x => x.TaxLossId));
+        Assert.Equal(new[] { 400m, 300m }, result.Usages.Select(x => x.Amount));
+    }
+
+    [Fact]
+    public void TenYearRuleExpiresLossAfterTenthCarryYear()
+    {
+        var losses = new[]
+        {
+            new AccAI.Core.Closing.TaxLossBalance(1, 2021, 100m),
+            new AccAI.Core.Closing.TaxLossBalance(2, 2022, 100m),
+        };
+
+        var atEnd = AccAI.Core.Closing.TaxLossCalculator.Calculate(2031, 100m, losses);
+        var afterEnd = AccAI.Core.Closing.TaxLossCalculator.Calculate(2032, 100m, losses);
+
+        Assert.Equal(100m, atEnd.AvailableLosses);
+        Assert.Equal(100m, atEnd.Deducted);
+        Assert.Equal(0m, afterEnd.AvailableLosses);
+        Assert.Equal(0m, afterEnd.Deducted);
+    }
+
+    [Fact]
+    public async Task TaxLossRegisterAppliesFifoAndCanBeReversedWhenYearIsReopened()
+    {
+        await using var t = await TestDb.CreateAsync();
+        await SetUpAsync(t);
+        var svc = new ClosingService(t.Db, t.Ledger);
+        await svc.SaveTaxLossAsync(new TaxLossCarryForward
+        {
+            CompanyId = t.Company.Id, OriginYear = 2022, Amount = 800m, Note = "Начално салдо от декларация",
+        });
+
+        var preview = await svc.TaxAsync(t.Company.Id, 2026, new YearEndInputs());
+        Assert.Equal(600m, preview.TaxResult);
+        Assert.Equal(600m, preview.LossesApplied);
+        Assert.Equal(0m, preview.TaxableProfit);
+
+        await svc.CloseYearAsync(t.Company.Id, 2026, new YearEndInputs());
+        var register = await svc.TaxLossesAsync(t.Company.Id);
+        Assert.Equal(200m, Assert.Single(register).RemainingAmount);
+        var used = Assert.Single(await t.Db.TaxLossApplications.ToListAsync());
+        Assert.Equal((2026, 600m), (used.Year, used.Amount));
+
+        await svc.ReopenYearAsync(t.Company.Id, 2026);
+        register = await svc.TaxLossesAsync(t.Company.Id);
+        Assert.Equal(800m, Assert.Single(register).RemainingAmount);
+        Assert.Empty(await t.Db.TaxLossApplications.ToListAsync());
+    }
+
+    [Fact]
+    public async Task NegativeTaxResultAutomaticallyCreatesCarryForwardAndReopenRemovesIt()
+    {
+        await using var t = await TestDb.CreateAsync();
+        await SetUpAsync(t);
+        var svc = new ClosingService(t.Db, t.Ledger);
+
+        var tax = await svc.CloseYearAsync(t.Company.Id, 2026, new YearEndInputs(OtherDecreases: 800m));
+
+        Assert.Equal(-200m, tax.TaxResult);
+        var loss = Assert.Single(await svc.TaxLossesAsync(t.Company.Id));
+        Assert.Equal((2026, 200m, true), (loss.OriginYear, loss.RemainingAmount, loss.GeneratedBySystem));
+
+        await svc.ReopenYearAsync(t.Company.Id, 2026);
+        Assert.Empty(await svc.TaxLossesAsync(t.Company.Id));
+    }
+
+    [Fact]
     public void TaxAdjustmentsAndLosses()
     {
         var t = new AccAI.Core.Closing.TaxComputation(1000m, 200m, 300m, 50m, 0m, 400m);
