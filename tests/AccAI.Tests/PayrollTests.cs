@@ -112,7 +112,7 @@ public class PayrollTests
             EmployeeId = employee.Id, Type = AbsenceType.SickLeave,
             From = new DateOnly(2026, 3, 9), To = new DateOnly(2026, 3, 13),
             SickLeaveReason = SickLeaveReason.GeneralIllness,
-            SicknessInsuranceServiceMonthsAtStart = 5,
+            SicknessInsuranceServiceMonthsAtStart = 5.5m,
         });
         await t.Db.SaveChangesAsync();
 
