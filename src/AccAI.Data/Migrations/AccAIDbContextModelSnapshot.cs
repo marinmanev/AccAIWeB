@@ -387,6 +387,11 @@ namespace AccAI.Data.Migrations
 
                     b.HasIndex("CompanyId", "Direction", "Type", "Number");
 
+                    b.HasIndex("CompanyId", "Number")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Documents_CompanyId_Number_Sales")
+                        .HasFilter("\"Direction\" = 0 AND \"Type\" <> 3 AND \"Number\" <> '');
+
                     b.ToTable("Documents");
                 });
 
