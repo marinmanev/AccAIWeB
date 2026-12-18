@@ -68,17 +68,18 @@ public class ClosingService(AccAIDbContext db, LedgerService ledger)
         }).ToList();
     }
 
-    public Task<List<TaxResearchDevelopmentExpenseRow>> ResearchDevelopmentExpensesAsync(int companyId, int year) =>
-        db.TaxResearchDevelopmentExpenses.AsNoTracking()
+    public async Task<List<TaxResearchDevelopmentExpenseRow>> ResearchDevelopmentExpensesAsync(int companyId, int year)
+    {
+        var expenses = await db.TaxResearchDevelopmentExpenses.AsNoTracking()
             .Where(x => x.CompanyId == companyId && x.Year == year)
-            .OrderBy(x => x.Id)
-            .Select(x => new TaxResearchDevelopmentExpenseRow(
-                x.Id, x.Year, x.Description, x.ActivityKind, x.Amount, x.IsContracted,
-                x.MarketTermsConfirmed, x.HasPublicFinancialAid, x.OtherRequirementsConfirmed,
-                x.CapitalizedAsIntangibleAsset, x.QualifiesForArt69Paragraph1,
-                x.QualifiesForArt69Paragraph1 ? decimal.Round(x.Amount * 0.25m, 2, MidpointRounding.AwayFromZero) : 0m,
-                x.EvidenceReference))
-            .ToListAsync();
+            .OrderBy(x => x.Id).ToListAsync();
+        return expenses.Select(x => new TaxResearchDevelopmentExpenseRow(
+            x.Id, x.Year, x.Description, x.ActivityKind, x.Amount, x.IsContracted,
+            x.MarketTermsConfirmed, x.HasPublicFinancialAid, x.OtherRequirementsConfirmed,
+            x.CapitalizedAsIntangibleAsset, x.QualifiesForArt69Paragraph1,
+            x.QualifiesForArt69Paragraph1 ? decimal.Round(x.Amount * 0.25m, 2, MidpointRounding.AwayFromZero) : 0m,
+            x.EvidenceReference)).ToList();
+    }
 
     public async Task<TaxResearchDevelopmentExpense> SaveResearchDevelopmentExpenseAsync(TaxResearchDevelopmentExpense expense)
     {
