@@ -63,6 +63,24 @@ public class DocumentTests
     }
 
     [Fact]
+    public async Task SalesNumbersAreUniquePerCompanyAcrossInvoicesAndCreditNotes()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var customer = await t.AddContactAsync();
+
+        var invoice = await Sale(t, customer, 100m, 20m);
+        invoice.Number = "0000000042";
+        await t.Documents.SaveDraftAsync(invoice);
+
+        var creditNote = await Sale(t, customer, 10m, 20m);
+        creditNote.Type = DocumentType.CreditNote;
+        creditNote.RelatedDocumentId = invoice.Id;
+        creditNote.Number = invoice.Number;
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => t.Documents.SaveDraftAsync(creditNote));
+    }
+
+    [Fact]
     public void InvoiceNumbersAreTenDigits()
     {
         Assert.Equal("0000000001", InvoiceNumber.Next(null));
