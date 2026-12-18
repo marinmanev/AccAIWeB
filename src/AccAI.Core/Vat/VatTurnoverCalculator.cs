@@ -14,7 +14,8 @@ public sealed record VatTurnoverEvent(
     decimal Amount,
     VatTurnoverDecision Decision,
     string Description,
-    int DocumentId,
+    int? DocumentId,
+    int? AdjustmentId,
     string Reason);
 
 public sealed record VatTurnoverOverview(
@@ -24,7 +25,7 @@ public sealed record VatTurnoverOverview(
     decimal TurnoverLowerBound,
     decimal TurnoverUpperBound,
     decimal AmountRequiringReview,
-    int DocumentsRequiringReview,
+    int ItemsRequiringReview,
     DateOnly? ConfirmedExceedDate,
     DateOnly? PotentialExceedDate,
     DateOnly? RegistrationEffectiveDate,
@@ -89,7 +90,7 @@ public static class VatTurnoverCalculator
         };
     }
 
-    public static VatTurnoverOverview Calculate(int year, IEnumerable<Document> documents)
+    public static VatTurnoverOverview Calculate(int year, IEnumerable<Document> documents, IEnumerable<VatTurnoverAdjustment>? adjustments = null)
     {
         if (year < 2000) throw new ArgumentOutOfRangeException(nameof(year));
         var events = new List<VatTurnoverEvent>();
@@ -107,7 +108,7 @@ public static class VatTurnoverCalculator
             {
                 events.Add(new VatTurnoverEvent(
                     document.TaxEventDate, amount, decision,
-                    $"{DocumentTypeName(document)} {document.Number}", document.Id, reason));
+                    $"{DocumentTypeName(document)} {document.Number}", document.Id, null, reason));
             }
 
             // Cancellation is a separate negative event on its effective cancellation date.
@@ -118,12 +119,29 @@ public static class VatTurnoverCalculator
             {
                 events.Add(new VatTurnoverEvent(
                     cancelledOn, -amount, decision,
-                    $"Анулиране на {DocumentTypeName(document)} {document.Number}", document.Id,
+                    $"Анулиране на {DocumentTypeName(document)} {document.Number}", document.Id, null,
                     "Обратен запис при анулиране; проверете периода на данъчното събитие."));
             }
         }
 
-        var ordered = events.OrderBy(x => x.Date).ThenBy(x => x.DocumentId).ToList();
+        foreach (var adjustment in (adjustments ?? Array.Empty<VatTurnoverAdjustment>())
+                     .Where(x => x.Date >= start && x.Date <= end))
+        {
+            var decision = adjustment.Decision switch
+            {
+                VatTurnoverManualDecision.Include => VatTurnoverDecision.Include,
+                VatTurnoverManualDecision.Exclude => VatTurnoverDecision.Exclude,
+                _ => VatTurnoverDecision.RequiresReview,
+            };
+            events.Add(new VatTurnoverEvent(
+                adjustment.Date, adjustment.Amount, decision,
+                adjustment.Description, null, adjustment.Id,
+                adjustment.LegalBasis ?? "Ръчно събитие извън продажбен документ."));
+        }
+
+        var ordered = events.OrderBy(x => x.Date)
+            .ThenBy(x => x.DocumentId ?? int.MaxValue)
+            .ThenBy(x => x.AdjustmentId ?? int.MaxValue).ToList();
         var included = 0m;
         var lower = 0m;
         var upper = 0m;
