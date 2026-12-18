@@ -52,6 +52,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     public DbSet<Payslip> Payslips => Set<Payslip>();
     public DbSet<TaxLossCarryForward> TaxLossCarryForwards => Set<TaxLossCarryForward>();
     public DbSet<TaxLossApplication> TaxLossApplications => Set<TaxLossApplication>();
+    public DbSet<TaxResearchDevelopmentExpense> TaxResearchDevelopmentExpenses => Set<TaxResearchDevelopmentExpense>();
 
     public string CurrentUserName => _user.UserName;
 
@@ -65,6 +66,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
         typeof(Item), typeof(Warehouse), typeof(StockMovement), typeof(FixedAsset), typeof(DepreciationRun),
         typeof(Payment), typeof(VatReturn), typeof(Employee), typeof(PayrollRun),
         typeof(TaxLossCarryForward), typeof(TaxLossApplication),
+        typeof(TaxResearchDevelopmentExpense),
     ];
 
     /// <summary>All stored times are UTC. Values read back from SQLite (for example from an
@@ -159,6 +161,8 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
         b.Entity<TaxLossApplication>().HasIndex(l => new { l.CompanyId, l.Year, l.TaxLossCarryForwardId }).IsUnique();
         b.Entity<TaxLossApplication>().HasOne<TaxLossCarryForward>().WithMany()
             .HasForeignKey(l => l.TaxLossCarryForwardId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<TaxResearchDevelopmentExpense>().HasIndex(x => new { x.CompanyId, x.Year });
+        b.Entity<TaxResearchDevelopmentExpense>().Ignore(x => x.QualifiesForArt69Paragraph1);
         b.Entity<Employee>().HasIndex(e => new { e.CompanyId, e.Egn });
         b.Entity<Employee>().Ignore(e => e.FullName);
         b.Entity<Absence>().HasIndex(a => new { a.EmployeeId, a.From });
@@ -340,6 +344,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
                     DepreciationRun r => r.CompanyId,
                     TaxLossCarryForward l => l.CompanyId,
                     TaxLossApplication l => l.CompanyId,
+                    TaxResearchDevelopmentExpense r => r.CompanyId,
                     Warehouse w => w.CompanyId,
                     StockMovement m => m.CompanyId,
                     _ => null,
