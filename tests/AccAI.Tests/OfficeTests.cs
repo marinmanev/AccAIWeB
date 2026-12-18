@@ -17,7 +17,102 @@ public class OfficeTests
         var (a, _) = await offices.SignUpAsync("Счетоводна къща А", "ana@example.com", "Ана Иванова", "parola123");
         var (b, _) = await offices.SignUpAsync("Счетоводна къща Б", "boris@example.com", "Борис Петров", "parola456");
         return (t, a, b);
+    
+
+    [Fact]
+    public async Task Office_cannot_forge_or_reassign_audit_entries_for_another_office()
+    {
+        var (t, a, b) = await TwoOfficesAsync();
+        await using var _t = t;
+
+        await using var dbA = t.NewContext(new OfficeUser("ana@example.com", a.Id));
+        var companyA = await AddCompanyAsync(dbA, "Алфа ООД", "121684727");
+
+        await using var dbB = t.NewContext(new OfficeUser("boris@example.com", b.Id));
+        var companyB = await AddCompanyAsync(dbB, "Бета ЕООД", "831641791");
+
+        // Seed an existing row owned by office B through the unscoped administrative context.
+        var foreignAudit = new AuditEntry
+        {
+            TimestampUtc = DateTime.UtcNow,
+            OfficeId = b.Id,
+            CompanyId = companyB.Id,
+            UserName = "boris@example.com",
+            EntityType = nameof(Company),
+            EntityId = companyB.Id.ToString(),
+            Action = "Added",
+            Changes = "{}",
+        };
+        t.Db.AuditLog.Add(foreignAudit);
+        await t.Db.SaveChangesAsync();
+
+        // A tenant cannot add an audit row directly into another office's journal.
+        await using var addForeign = t.NewContext(new OfficeUser("ana@example.com", a.Id));
+        addForeign.AuditLog.Add(new AuditEntry
+        {
+            TimestampUtc = DateTime.UtcNow,
+            OfficeId = b.Id,
+            CompanyId = companyB.Id,
+            UserName = "ana@example.com",
+            EntityType = nameof(Company),
+            EntityId = companyB.Id.ToString(),
+            Action = "Added",
+            Changes = "{}",
+        });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => addForeign.SaveChangesAsync());
+
+        // Spoofing OfficeId on a detached entity must not let an office overwrite a foreign row by primary key.
+        await using var updateForeign = t.NewContext(new OfficeUser("ana@example.com", a.Id));
+        updateForeign.AuditLog.Update(new AuditEntry
+        {
+            Id = foreignAudit.Id,
+            TimestampUtc = DateTime.UtcNow,
+            OfficeId = a.Id,
+            CompanyId = companyA.Id,
+            UserName = "ana@example.com",
+            EntityType = nameof(Company),
+            EntityId = companyA.Id.ToString(),
+            Action = "Modified",
+            Changes = "{}",
+        });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => updateForeign.SaveChangesAsync());
+
+        // A row assigned to the caller's office still cannot point at another office's company.
+        await using var foreignCompany = t.NewContext(new OfficeUser("ana@example.com", a.Id));
+        foreignCompany.AuditLog.Add(new AuditEntry
+        {
+            TimestampUtc = DateTime.UtcNow,
+            OfficeId = a.Id,
+            CompanyId = companyB.Id,
+            UserName = "ana@example.com",
+            EntityType = nameof(Company),
+            EntityId = companyB.Id.ToString(),
+            Action = "Added",
+            Changes = "{}",
+        });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => foreignCompany.SaveChangesAsync());
+
+        // A normal office-scoped audit row without an explicit OfficeId is stamped automatically.
+        await using var ownAuditDb = t.NewContext(new OfficeUser("ana@example.com", a.Id));
+        var ownAudit = new AuditEntry
+        {
+            TimestampUtc = DateTime.UtcNow,
+            CompanyId = companyA.Id,
+            UserName = "ana@example.com",
+            EntityType = nameof(Company),
+            EntityId = companyA.Id.ToString(),
+            Action = "Added",
+            Changes = "{}",
+        };
+        ownAuditDb.AuditLog.Add(ownAudit);
+        await ownAuditDb.SaveChangesAsync();
+        Assert.Equal(a.Id, ownAudit.OfficeId);
+
+        await using var check = t.NewContext();
+        Assert.Equal("boris@example.com", (await check.AuditLog.SingleAsync(x => x.Id == foreignAudit.Id)).UserName);
+        Assert.Equal(b.Id, (await check.AuditLog.SingleAsync(x => x.Id == foreignAudit.Id)).OfficeId);
     }
+}
 
     private static async Task<Company> AddCompanyAsync(AccAIDbContext db, string name, string eik) =>
         await new CompanyService(db).CreateAsync(new Company { Name = name, Eik = eik }, 2026);
