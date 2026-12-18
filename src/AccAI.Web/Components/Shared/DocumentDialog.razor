@@ -195,7 +195,11 @@
         var suggested = DocumentValidator.SuggestTreatment(Direction, c);
         _doc.VatTreatment = suggested;
         if (!DocumentValidator.IsZeroRated(suggested)) return;
-        foreach (var l in _lines) l.VatRate = 0;
+        foreach (var l in _lines)
+        {
+            l.VatRate = 0;
+            l.ReducedVatCategory = ReducedVatCategory.None;
+        }
         if (string.IsNullOrWhiteSpace(_doc.VatExemptionReason))
             _doc.VatExemptionReason = suggested switch
             {
@@ -214,6 +218,7 @@
         line.Description = item.Name;
         line.Unit = item.Unit;
         line.VatRate = S.Company is { IsVatRegistered: false } && Direction == DocumentDirection.Sale ? 0 : item.VatRate;
+        if (line.VatRate != 9m) line.ReducedVatCategory = ReducedVatCategory.None;
         if (Direction == DocumentDirection.Sale && line.UnitPrice == 0) line.UnitPrice = item.SalesPrice;
         if (item.IsStocked)
         {
