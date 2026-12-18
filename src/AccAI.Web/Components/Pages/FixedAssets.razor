@@ -39,7 +39,11 @@
             <label>Стойност<input type="number" step="0.01" @bind="_form.Cost" /></label>
             <label>Остатъчна стойност<input type="number" step="0.01" @bind="_form.SalvageValue" /></label>
             <label>Полезен живот (месеци)<input type="number" @bind="_form.UsefulLifeMonths" /></label>
-            <label>Данъчна категория (чл. 55 ЗКПО)<select @bind="_form.TaxCategory">@foreach (var c in Enum.GetValues<TaxCategory>()) { <option value="@c">@c</option> }</select></label>
+            <label>Данъчна категория (чл. 55 ЗКПО)
+                <select @bind="_form.TaxCategory" @bind:after="TaxCategoryChanged">
+                    @foreach (var c in Enum.GetValues<TaxCategory>()) { <option value="@c">@c</option> }
+                </select>
+            </label>
             @if (_form.TaxCategory == TaxCategory.V)
             {
                 <label><input type="checkbox" @bind="_form.IsElectricVehicle" /> Електрически автомобил</label>
@@ -93,6 +97,11 @@
     {
         _selected = r;
         if (_assets.FirstOrDefault(a => a.Id == r.Id) is { } a) _form = Copy(a);
+    }
+
+    private void TaxCategoryChanged()
+    {
+        if (_form.TaxCategory != TaxCategory.V) _form.IsElectricVehicle = false;
     }
 
     private static FixedAsset Copy(FixedAsset a) => new()
