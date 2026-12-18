@@ -54,6 +54,8 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     public DbSet<TaxLossCarryForward> TaxLossCarryForwards => Set<TaxLossCarryForward>();
     public DbSet<TaxLossApplication> TaxLossApplications => Set<TaxLossApplication>();
     public DbSet<TaxResearchDevelopmentExpense> TaxResearchDevelopmentExpenses => Set<TaxResearchDevelopmentExpense>();
+    public DbSet<TaxDifference> TaxDifferences => Set<TaxDifference>();
+    public DbSet<TaxDifferenceReversal> TaxDifferenceReversals => Set<TaxDifferenceReversal>();
 
     public string CurrentUserName => _user.UserName;
 
@@ -69,6 +71,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
         typeof(Payment), typeof(VatReturn), typeof(Employee), typeof(PayrollRun),
         typeof(TaxLossCarryForward), typeof(TaxLossApplication),
         typeof(TaxResearchDevelopmentExpense),
+        typeof(TaxDifference), typeof(TaxDifferenceReversal),
     ];
 
     /// <summary>All stored times are UTC. Values read back from SQLite (for example from an
@@ -166,6 +169,10 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
             .HasForeignKey(l => l.TaxLossCarryForwardId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<TaxResearchDevelopmentExpense>().HasIndex(x => new { x.CompanyId, x.Year });
         b.Entity<TaxResearchDevelopmentExpense>().Ignore(x => x.QualifiesForArt69Paragraph1);
+        b.Entity<TaxDifference>().HasIndex(x => new { x.CompanyId, x.OriginYear });
+        b.Entity<TaxDifferenceReversal>().HasIndex(x => new { x.CompanyId, x.Year });
+        b.Entity<TaxDifferenceReversal>().HasOne<TaxDifference>().WithMany()
+            .HasForeignKey(x => x.TaxDifferenceId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<Employee>().HasIndex(e => new { e.CompanyId, e.Egn });
         b.Entity<Employee>().Ignore(e => e.FullName);
         b.Entity<Absence>().HasIndex(a => new { a.EmployeeId, a.From });
@@ -349,6 +356,8 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
                     TaxLossCarryForward l => l.CompanyId,
                     TaxLossApplication l => l.CompanyId,
                     TaxResearchDevelopmentExpense r => r.CompanyId,
+                    TaxDifference d => d.CompanyId,
+                    TaxDifferenceReversal r => r.CompanyId,
                     Warehouse w => w.CompanyId,
                     StockMovement m => m.CompanyId,
                     _ => null,
