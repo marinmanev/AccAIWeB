@@ -37,4 +37,67 @@ public sealed record PayrollRates(
 
     public static PayrollRates For(DateOnly date) =>
         All.LastOrDefault(r => r.ValidFrom <= date) ?? All[0];
+
+    /// <summary>
+    /// Minimum monthly insurable income under Appendix 1A to the 2026 State Social Security
+    /// Budget Act (01.08–31.12.2026), by KID-2025 activity and NKPD qualification group.
+    /// Returns null outside this table's effective period or when the input codes are absent.
+    /// </summary>
+    public static decimal? MinimumInsurableIncome(string? activityCode, string? nkpdCode, DateOnly date, string? position = null)
+    {
+        if (date < new DateOnly(2026, 8, 1) || date > new DateOnly(2026, 12, 31))
+            return null;
+        if (string.IsNullOrWhiteSpace(activityCode) || string.IsNullOrWhiteSpace(nkpdCode) ||
+            !int.TryParse(nkpdCode[..1], out var group) || group is < 1 or > 9)
+            return null;
+
+        var digits = new string(activityCode.Where(char.IsDigit).ToArray());
+        var code = digits.Length switch
+        {
+            4 => digits[..2] + "." + digits[2..],
+            3 => digits[..1] + "." + digits[1..],
+            _ => digits
+        };
+        if (code.Length == 0) return null;
+
+        decimal[] standard = [936m, 826m, 771m, 716m, 620.20m, 620.20m, 661m, 661m, 620.20m];
+        decimal amount = standard[group - 1];
+
+        // Activity-specific exceptions in Appendix 1A. Codes are matched as KID-2025
+        // subdivisions; the more specific exclusions are checked before wider prefixes.
+        if (group == 1)
+        {
+            if (code.StartsWith("10.12")) amount = 1066m;
+            else if (code.StartsWith("10.1") || code.StartsWith("10.2")) amount = 1292m;
+            else if (code.StartsWith("10.6")) amount = 1084m;
+            else if (code.StartsWith("10.81") || code.StartsWith("10.82")) amount = 993m;
+            else if (code.StartsWith("10.9")) amount = 975m;
+            else if (code.StartsWith("19")) amount = 1532m;
+            else if (code.StartsWith("35.2") || code.StartsWith("49.5")) amount = 1270m;
+            else if ((code.StartsWith("46") && !code.StartsWith("46.46")) ||
+                     (code.StartsWith("47") && !code.StartsWith("47.73") && !code.StartsWith("47.74")) ||
+                     code.StartsWith("95.3")) amount = 1129m;
+            else if (code.StartsWith("55") || code.StartsWith("56")) amount = 1100m;
+            else if (code.StartsWith("51")) amount = 1044m;
+            else if (code.StartsWith("64") || code.StartsWith("65") || code.StartsWith("66")) amount = 1381m;
+            else if (code.StartsWith("86.1"))
+            {
+                var job = position ?? "";
+                amount = job.Contains("началник клиника", StringComparison.OrdinalIgnoreCase) ? 959m :
+                    (job.Contains("медицинска сестра", StringComparison.OrdinalIgnoreCase) ||
+                     job.Contains("акушер", StringComparison.OrdinalIgnoreCase) ||
+                     job.Contains("рехабилитатор", StringComparison.OrdinalIgnoreCase) ||
+                     job.Contains("фелдшер", StringComparison.OrdinalIgnoreCase) ||
+                     job.Contains("лаборант", StringComparison.OrdinalIgnoreCase)) ? 936m : 1161m;
+            }
+        }
+        else if (group == 2)
+        {
+            if (code.StartsWith("19")) amount = 1005m;
+            else if (code.StartsWith("55") || code.StartsWith("56")) amount = 836m;
+            else if (code.StartsWith("51")) amount = 846m;
+        }
+
+        return amount;
+    }
 }
