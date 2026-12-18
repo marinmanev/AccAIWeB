@@ -22,6 +22,10 @@ public class FixedAssetService(AccAIDbContext db, LedgerService ledger)
         if (a.UsefulLifeMonths <= 0) errors.Add("Въведете полезен живот в месеци.");
         if (a.InUseDate < a.AcquisitionDate) errors.Add("Датата на въвеждане е преди датата на придобиване.");
         if (a.TaxCategory == TaxCategory.VI && a.TaxRateOverride is null) errors.Add("За категория VI въведете данъчна норма според срока на правото.");
+        if (a.IsElectricVehicle && a.TaxCategory != TaxCategory.V)
+            errors.Add("Белегът „електрически автомобил“ е приложим само за актив от данъчна категория V.");
+        if (a.TaxRateOverride is < 0 or > 100)
+            errors.Add("Данъчната амортизационна норма трябва да е между 0 и 100%.");
         var asset = await db.Accounts.FindAsync(a.AssetAccountId);
         if (asset == null || asset.Section != 2) errors.Add("Изберете сметка за дълготраен актив (раздел 2).");
         if (await db.FixedAssets.AnyAsync(x => x.CompanyId == a.CompanyId && x.Code == a.Code && x.Id != a.Id)) errors.Add("Инвентарният номер е зает.");
