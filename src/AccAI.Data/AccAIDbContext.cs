@@ -196,7 +196,18 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
                     if (e.State == EntityState.Added) u.OfficeId ??= office;
                     if (u.OfficeId != office || (e.State != EntityState.Added && OriginalOffice(e) != office)) throw Denied();
                     continue;
-                case AuditEntry:
+                case AuditEntry audit:
+                    if (e.State == EntityState.Added) audit.OfficeId ??= office;
+                    if (audit.OfficeId != office || (e.State != EntityState.Added && OriginalOffice(e) != office))
+                        throw Denied();
+                    if (audit.CompanyId is int auditCompanyId && !Companies.Any(c => c.Id == auditCompanyId))
+                        throw Denied();
+                    if (e.State != EntityState.Added)
+                    {
+                        var auditId = (long)e.Property(nameof(AuditEntry.Id)).OriginalValue!;
+                        // A detached entity can claim this office's id while actually referring to another office's row.
+                        if (!AuditLog.Any(a => a.Id == auditId)) throw Denied();
+                    }
                     continue;
             }
             if (e.State != EntityState.Deleted) CheckReferences(e, tracked, visible);
