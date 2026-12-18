@@ -42,10 +42,12 @@ public class ClosingService(AccAIDbContext db, LedgerService ledger)
     {
         var entries = await db.TaxLossCarryForwards.Where(x => x.CompanyId == companyId)
             .OrderBy(x => x.OriginYear).ToListAsync();
-        var used = await db.TaxLossApplications.Where(x => x.CompanyId == companyId)
-            .GroupBy(x => x.TaxLossCarryForwardId)
-            .Select(g => new { Id = g.Key, Amount = g.Sum(x => x.Amount) })
-            .ToDictionaryAsync(x => x.Id, x => x.Amount);
+        // SQLite does not translate SUM(decimal); load the small, company-scoped application list
+        // and aggregate in memory so the same logic works on SQLite and PostgreSQL.
+        var applications = await db.TaxLossApplications.Where(x => x.CompanyId == companyId)
+            .Select(x => new { x.TaxLossCarryForwardId, x.Amount }).ToListAsync();
+        var used = applications.GroupBy(x => x.TaxLossCarryForwardId)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.Amount));
 
         return entries.Select(x =>
         {
@@ -108,10 +110,11 @@ public class ClosingService(AccAIDbContext db, LedgerService ledger)
     private async Task<TaxLossCarryForwardResult> CalculateTaxLossCarryForwardAsync(int companyId, int year, decimal positiveTaxResult)
     {
         var entries = await db.TaxLossCarryForwards.Where(x => x.CompanyId == companyId).ToListAsync();
-        var used = await db.TaxLossApplications.Where(x => x.CompanyId == companyId && x.Year < year)
-            .GroupBy(x => x.TaxLossCarryForwardId)
-            .Select(g => new { Id = g.Key, Amount = g.Sum(x => x.Amount) })
-            .ToDictionaryAsync(x => x.Id, x => x.Amount);
+        var applications = await db.TaxLossApplications
+            .Where(x => x.CompanyId == companyId && x.Year < year)
+            .Select(x => new { x.TaxLossCarryForwardId, x.Amount }).ToListAsync();
+        var used = applications.GroupBy(x => x.TaxLossCarryForwardId)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.Amount));
         var balances = entries.Select(x => new TaxLossBalance(
             x.Id, x.OriginYear, Math.Max(x.Amount - used.GetValueOrDefault(x.Id), 0)));
         return TaxLossCalculator.Calculate(year, positiveTaxResult, balances);
