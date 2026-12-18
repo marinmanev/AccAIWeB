@@ -166,7 +166,7 @@ public class PayrollTests
     {
         await using var t = await TestDb.CreateAsync();
         var svc = new PayrollService(t.Db, t.Ledger);
-        var employee = Emp(egn: "0801010002");
+        var employee = Emp(egn: "0841010001"); // 01.01.2008 (month 41 encodes January 2000s).
         employee.CompanyId = t.Company.Id;
         await svc.SaveEmployeeAsync(employee);
         t.Db.Absences.Add(new Absence
