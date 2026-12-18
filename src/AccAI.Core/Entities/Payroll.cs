@@ -44,6 +44,17 @@ public enum AbsenceType
     Maternity,
 }
 
+/// <summary>Reason for a sick-leave episode; the six-month service condition has statutory exceptions.</summary>
+public enum SickLeaveReason
+{
+    /// <summary>Общо заболяване – изисква се осигурителен стаж за общо заболяване и майчинство.</summary>
+    GeneralIllness,
+    /// <summary>Трудова злополука – изискването за шест месеца не се прилага.</summary>
+    WorkAccident,
+    /// <summary>Професионална болест – изискването за шест месеца не се прилага.</summary>
+    OccupationalDisease,
+}
+
 public class Absence
 {
     public int Id { get; set; }
@@ -52,6 +63,13 @@ public class Absence
     public AbsenceType Type { get; set; }
     public DateOnly From { get; set; }
     public DateOnly To { get; set; }
+    /// <summary>Applies only when Type is SickLeave.</summary>
+    public SickLeaveReason SickLeaveReason { get; set; } = SickLeaveReason.GeneralIllness;
+    /// <summary>
+    /// Verified full months of sickness-and-maternity insurance service as at the start of the
+    /// continuous sick-leave episode. Enter from the person's insurance record, not general work seniority.
+    /// </summary>
+    public int? SicknessInsuranceServiceMonthsAtStart { get; set; }
     public string? Note { get; set; }
 }
 
