@@ -92,7 +92,7 @@ public class PayrollTests
         var run = await svc.CalculateAsync(t.Company.Id, 2026, 3);
         var slip = Assert.Single(run.Payslips);
         Assert.Equal(0, slip.SickDaysEmployer);
-        Assert.Equal(2, slip.SickDaysNoi);
+        Assert.Equal(1, slip.SickDaysNoi); // 3 March is a public holiday, not a working sick-leave day.
     }
 
     [Fact]
