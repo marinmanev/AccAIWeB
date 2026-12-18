@@ -31,8 +31,24 @@ public class SaftExporter(AccAIDbContext db)
         if (string.IsNullOrWhiteSpace(c.Iban)) missing.Add("IBAN на фирмата");
         if (string.IsNullOrWhiteSpace(c.City)) missing.Add("град");
         if (string.IsNullOrWhiteSpace(c.Manager)) missing.Add("МОЛ");
+        if (c.SaftOwnershipCode is null) missing.Add("SAF-T: код за принадлежност към група (IsPartOfGroup)");
+        if (string.IsNullOrWhiteSpace(c.SaftUltimateOwnerNameBg) || string.IsNullOrWhiteSpace(c.SaftUltimateOwnerUic) ||
+            string.IsNullOrWhiteSpace(c.SaftUltimateOwnerNameForeignCyrillic) || string.IsNullOrWhiteSpace(c.SaftUltimateOwnerNameForeignLatin) ||
+            string.IsNullOrWhiteSpace(c.SaftUltimateOwnerCountry))
+            missing.Add("SAF-T: данни за крайното предприятие майка (попълват се според описанието на структурата на НАП)");
         return missing;
     }
+
+    /// <summary>
+    /// File name offered for download: ASCII only, with the ЕИК and the period, so files of different companies and months
+    /// cannot be confused. NAP's portal accepts the XML itself; AccAI does not claim this is a NAP-mandated name.
+    /// </summary>
+    public static string FileName(Company c, int year, int month) => $"SAFT_{c.Eik}_{year:D4}{month:D2}.xml";
+
+    /// <summary>Checks a SAF-T file name produced or chosen for a company and period.</summary>
+    public static bool IsValidFileName(string name, Company c, int year, int month) =>
+        name.Length <= 100 && name.All(ch => ch < 128 && (char.IsLetterOrDigit(ch) || ch is '_' or '-' or '.')) &&
+        name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) && name.Contains(c.Eik) && name.Contains($"{year:D4}{month:D2}");
 
     public async Task<byte[]> MonthlyAsync(int companyId, int year, int month, DateOnly? created = null)
     {
@@ -98,13 +114,32 @@ public class SaftExporter(AccAIDbContext db)
     {
         var errors = new List<string>();
         var set = NapSchemaStore.SchemaSet();
-        var settings = new XmlReaderSettings { ValidationType = ValidationType.Schema, Schemas = set };
+        // Warnings are reported too: an element the schema does not know (e.g. a wrong namespace) is only a warning
+        // for XmlReader, and such a file would otherwise pass as valid.
+        var settings = new XmlReaderSettings
+        {
+            ValidationType = ValidationType.Schema, Schemas = set,
+            ValidationFlags = XmlSchemaValidationFlags.ReportValidationWarnings | XmlSchemaValidationFlags.ProcessIdentityConstraints,
+        };
         settings.ValidationEventHandler += (_, e) =>
         {
             if (errors.Count < 200) errors.Add($"Ред {e.Exception?.LineNumber}: {e.Message}");
         };
-        using var reader = XmlReader.Create(new MemoryStream(xml), settings);
-        while (reader.Read()) { }
+        try
+        {
+            using var reader = XmlReader.Create(new MemoryStream(xml), settings);
+            var rootChecked = false;
+            while (reader.Read())
+            {
+                if (!rootChecked && reader.NodeType == XmlNodeType.Element)
+                {
+                    rootChecked = true;
+                    if (reader.LocalName != "AuditFile" || reader.NamespaceURI != Ns)
+                        errors.Add($"Основният елемент трябва да е AuditFile в пространството от имена {Ns}.");
+                }
+            }
+        }
+        catch (XmlException ex) { errors.Add($"Ред {ex.LineNumber}: невалиден XML – {ex.Message}"); }
         return errors;
     }
 
@@ -143,14 +178,17 @@ public class SaftExporter(AccAIDbContext db)
         Close();
         Close();
 
-        // Ownership: AccAI keeps no group data yet, so the company is reported as its own ultimate parent (not in a group).
+        // Ownership: only what the accountant entered for the company's real group structure. The company's own name
+        // and ЕИК are never written as the ultimate parent: that would be a false statement without a legal basis.
+        if (MissingCompanyData(c).Any(m => m.StartsWith("SAF-T")))
+            throw new ValidationFailedException(new[] { "Попълнете данните за собственост и група за SAF-T в „Данни за фирмата“." });
         Open("Ownership");
-        Text("IsPartOfGroup", "1");
-        Text("UltimateOwnerNameCyrillicBG", Clip(c.Name, 70, "-"));
-        Text("UltimateOwnerUICBG", Clip(c.Eik, 35, NoParty));
-        Text("UltimateOwnerNameCyrillicForeign", Clip(c.Name, 70, "-"));
-        Text("UltimateOwnerNameLatinForeign", Clip(c.Name, 70, "-"));
-        Text("CountryForeign", "BG");
+        Text("IsPartOfGroup", c.SaftOwnershipCode!.Value.ToString(Inv));
+        Text("UltimateOwnerNameCyrillicBG", Clip(c.SaftUltimateOwnerNameBg, 70, "-"));
+        Text("UltimateOwnerUICBG", Clip(c.SaftUltimateOwnerUic, 35, NoParty));
+        Text("UltimateOwnerNameCyrillicForeign", Clip(c.SaftUltimateOwnerNameForeignCyrillic, 70, "-"));
+        Text("UltimateOwnerNameLatinForeign", Clip(c.SaftUltimateOwnerNameForeignLatin, 70, "-"));
+        Text("CountryForeign", c.SaftUltimateOwnerCountry!);
         Close();
 
         Text("DefaultCurrencyCode", _currency);

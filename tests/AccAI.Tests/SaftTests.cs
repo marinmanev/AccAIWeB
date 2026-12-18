@@ -17,7 +17,29 @@ public class SaftTests
         t.Company.Manager = "Иван Петров";
         t.Company.City = "София";
         t.Company.Iban = "BG80BNBG96611020345678";
+        SetOwnership(t.Company);
         await t.Db.SaveChangesAsync();
+        var sale = await AddMonthAsync(t);
+        var xml = await new SaftExporter(t.Db).MonthlyAsync(t.Company.Id, 2026, 3, new DateOnly(2026, 4, 5));
+        var errors = SaftExporter.Validate(xml);
+        Assert.True(errors.Count == 0, string.Join("\n", errors));
+
+        var doc = XDocument.Load(new MemoryStream(xml));
+        var gl = doc.Root!.Element(N + "GeneralLedgerEntries")!;
+        Assert.Equal("3", gl.Element(N + "NumberOfEntries")!.Value);
+        Assert.Equal(gl.Element(N + "TotalDebit")!.Value, gl.Element(N + "TotalCredit")!.Value);
+        var invoice = doc.Descendants(N + "SalesInvoices").Single().Element(N + "Invoice")!;
+        Assert.Equal("0000000001", invoice.Element(N + "InvoiceNo")!.Value);
+        Assert.Equal(new[] { "100211", "100213" }, invoice.Elements(N + "InvoiceLine").Select(l => l.Element(N + "TaxInformation")!.Element(N + "TaxCode")!.Value));
+        Assert.Equal("HUR", invoice.Element(N + "InvoiceLine")!.Element(N + "InvoiceUOM")!.Value);
+        Assert.Equal("100331", doc.Descendants(N + "PurchaseInvoices").Single().Descendants(N + "TaxCode").First().Value);
+        var account411 = doc.Descendants(N + "Account").Single(a => a.Element(N + "AccountID")!.Value == "411");
+        Assert.Equal("80.90", account411.Element(N + "ClosingDebitBalance")!.Value); // 130.90 invoiced - 50 paid
+    }
+
+    /// <summary>A sale, a purchase and a payment in March 2026, so every list the schema requires has at least one entry.</summary>
+    private static async Task<Document> AddMonthAsync(TestDb t)
+    {
         var customer = await t.AddContactAsync();
         var supplier = await t.AddContactAsync("Доставчик ООД", "200000002");
 
@@ -51,21 +73,104 @@ public class SaftTests
         });
         await payments.PostAsync(p.Id);
 
-        var xml = await new SaftExporter(t.Db).MonthlyAsync(t.Company.Id, 2026, 3, new DateOnly(2026, 4, 5));
-        var errors = SaftExporter.Validate(xml);
-        Assert.True(errors.Count == 0, string.Join("\n", errors));
+        return sale;
+    }
 
-        var doc = XDocument.Load(new MemoryStream(xml));
-        var gl = doc.Root!.Element(N + "GeneralLedgerEntries")!;
-        Assert.Equal("3", gl.Element(N + "NumberOfEntries")!.Value);
-        Assert.Equal(gl.Element(N + "TotalDebit")!.Value, gl.Element(N + "TotalCredit")!.Value);
-        var invoice = doc.Descendants(N + "SalesInvoices").Single().Element(N + "Invoice")!;
-        Assert.Equal("0000000001", invoice.Element(N + "InvoiceNo")!.Value);
-        Assert.Equal(new[] { "100211", "100213" }, invoice.Elements(N + "InvoiceLine").Select(l => l.Element(N + "TaxInformation")!.Element(N + "TaxCode")!.Value));
-        Assert.Equal("HUR", invoice.Element(N + "InvoiceLine")!.Element(N + "InvoiceUOM")!.Value);
-        Assert.Equal("100331", doc.Descendants(N + "PurchaseInvoices").Single().Descendants(N + "TaxCode").First().Value);
-        var account411 = doc.Descendants(N + "Account").Single(a => a.Element(N + "AccountID")!.Value == "411");
-        Assert.Equal("80.90", account411.Element(N + "ClosingDebitBalance")!.Value); // 130.90 invoiced - 50 paid
+    /// <summary>Ownership data as an accountant would enter it for a company owned by a Bulgarian holding.</summary>
+    internal static void SetOwnership(Company c)
+    {
+        c.SaftOwnershipCode = 2;
+        c.SaftUltimateOwnerNameBg = "Холдинг АД";
+        c.SaftUltimateOwnerUic = "831641791";
+        c.SaftUltimateOwnerNameForeignCyrillic = "-";
+        c.SaftUltimateOwnerNameForeignLatin = "-";
+        c.SaftUltimateOwnerCountry = "BG";
+    }
+
+    private static async Task<TestDb> ReadyCompanyAsync()
+    {
+        var t = await TestDb.CreateAsync();
+        t.Company.Manager = "Иван Петров";
+        t.Company.City = "София";
+        t.Company.Iban = "BG80BNBG96611020345678";
+        await t.Db.SaveChangesAsync();
+        return t;
+    }
+
+    [Fact]
+    public async Task The_company_is_never_reported_as_its_own_group_parent()
+    {
+        await using var t = await ReadyCompanyAsync();
+        // Nothing entered: the export stops instead of inventing ownership data.
+        Assert.Contains(SaftExporter.MissingCompanyData(t.Company), m => m.Contains("IsPartOfGroup"));
+        var ex = await Assert.ThrowsAsync<ValidationFailedException>(() => new SaftExporter(t.Db).MonthlyAsync(t.Company.Id, 2026, 3));
+        Assert.Contains(ex.Errors, m => m.Contains("собственост"));
+
+        SetOwnership(t.Company);
+        await t.Db.SaveChangesAsync();
+        await AddMonthAsync(t);
+        var xml = await new SaftExporter(t.Db).MonthlyAsync(t.Company.Id, 2026, 3, new DateOnly(2026, 4, 5));
+        var errs = SaftExporter.Validate(xml);
+        Assert.True(errs.Count == 0, string.Join("\n", errs));
+        var ownership = XDocument.Load(new MemoryStream(xml)).Descendants(N + "Ownership").Single();
+        Assert.Equal("2", ownership.Element(N + "IsPartOfGroup")!.Value);
+        Assert.Equal("Холдинг АД", ownership.Element(N + "UltimateOwnerNameCyrillicBG")!.Value);
+        Assert.Equal("831641791", ownership.Element(N + "UltimateOwnerUICBG")!.Value);
+        Assert.DoesNotContain(t.Company.Name, ownership.ToString());
+        Assert.DoesNotContain(t.Company.Eik, ownership.ToString());
+    }
+
+    [Fact]
+    public async Task Invalid_documents_are_rejected_by_the_schema()
+    {
+        await using var t = await ReadyCompanyAsync();
+        SetOwnership(t.Company);
+        await t.Db.SaveChangesAsync();
+        // A month without any document cannot satisfy the schema (each list needs one entry); it is reported, never padded.
+        Assert.NotEmpty(SaftExporter.Validate(await new SaftExporter(t.Db).MonthlyAsync(t.Company.Id, 2026, 2, new DateOnly(2026, 3, 5))));
+        await AddMonthAsync(t);
+        var xml = await new SaftExporter(t.Db).MonthlyAsync(t.Company.Id, 2026, 3, new DateOnly(2026, 4, 5));
+        Assert.Empty(SaftExporter.Validate(xml));
+
+        byte[] Changed(Action<XDocument> change)
+        {
+            var doc = XDocument.Load(new MemoryStream(xml));
+            change(doc);
+            var ms = new MemoryStream();
+            doc.Save(ms);
+            return ms.ToArray();
+        }
+        // A code outside 1–5.
+        Assert.NotEmpty(SaftExporter.Validate(Changed(d => d.Descendants(N + "IsPartOfGroup").Single().Value = "9")));
+        // A required element missing.
+        Assert.NotEmpty(SaftExporter.Validate(Changed(d => d.Descendants(N + "SoftwareID").Single().Remove())));
+        // A wrong date format.
+        Assert.NotEmpty(SaftExporter.Validate(Changed(d => d.Descendants(N + "AuditFileDateCreated").Single().Value = "05.04.2026")));
+        // Another namespace: not a NAP SAF-T file at all.
+        Assert.NotEmpty(SaftExporter.Validate(System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(xml).Replace(SaftExporter.Ns, "urn:other"))));
+    }
+
+    [Fact]
+    public void File_names_carry_the_eik_and_period_in_ascii()
+    {
+        var c = new Company { Eik = "121684727", Name = "Тест ЕООД" };
+        var name = SaftExporter.FileName(c, 2026, 3);
+        Assert.Equal("SAFT_121684727_202603.xml", name);
+        Assert.True(SaftExporter.IsValidFileName(name, c, 2026, 3));
+        Assert.False(SaftExporter.IsValidFileName("SAFT_Тест_202603.xml", c, 2026, 3));
+        Assert.False(SaftExporter.IsValidFileName("SAFT_121684727_202604.xml", c, 2026, 3));
+        Assert.False(SaftExporter.IsValidFileName("SAFT_121684727_202603.txt", c, 2026, 3));
+    }
+
+    [Fact]
+    public void Built_in_schema_is_identified_by_content_not_by_name_or_attribute()
+    {
+        var info = NapSchemaStore.Info();
+        Assert.Equal("1.0.3", NapSchemaStore.ContentVersion(NapSchemaStore.SchemaBytes()));
+        Assert.Equal("1.0.2", info.DeclaredVersion); // NAP's file still carries the old attribute
+        Assert.Equal(NapSchemaStore.BuiltInSha256, info.Sha256);
+        var root = XDocument.Load(new MemoryStream(NapSchemaStore.SchemaBytes())).Root!;
+        Assert.Equal(SaftExporter.Ns, (string?)root.Attribute("targetNamespace"));
     }
 
     [Fact]

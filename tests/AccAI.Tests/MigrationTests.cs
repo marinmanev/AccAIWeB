@@ -87,9 +87,10 @@ public class MigrationTests
             {
                 await old.GetService<IMigrator>().MigrateAsync(BeforeTaxDifferences);
                 Assert.DoesNotContain("TaxDifferences", await TablesAsync(old));
-                companyId = (await new CompanyService(old).CreateAsync(new Company { Name = "Стара ЕООД", Eik = "121684727" }, 2026)).Id;
-                old.TaxLossCarryForwards.Add(new TaxLossCarryForward { CompanyId = companyId, OriginYear = 2025, Amount = 500m });
-                await old.SaveChangesAsync();
+                // Rows are written with SQL against the old tables: the current entity classes have columns the old schema lacks.
+                companyId = await InsertAsync(old, "Companies", new() { ["Name"] = "Стара ЕООД", ["Eik"] = "121684727" });
+                await InsertAsync(old, "FiscalYears", new() { ["CompanyId"] = companyId, ["Year"] = 2026 });
+                await InsertAsync(old, "TaxLossCarryForwards", new() { ["CompanyId"] = companyId, ["OriginYear"] = 2025, ["Amount"] = 500m });
             }
 
             await using (var db = Open())
@@ -104,7 +105,7 @@ public class MigrationTests
                 // Existing rows are kept.
                 Assert.Equal("Стара ЕООД", (await db.Companies.SingleAsync(c => c.Id == companyId)).Name);
                 Assert.Equal(500m, (await db.TaxLossCarryForwards.SingleAsync(l => l.CompanyId == companyId)).Amount);
-                Assert.True(await db.Accounts.AnyAsync(a => a.CompanyId == companyId));
+                Assert.True(await db.FiscalYears.AnyAsync(f => f.CompanyId == companyId && f.Year == 2026));
 
                 // The new tables work, and the foreign key keeps reversals tied to an existing difference.
                 var (temporary, _) = await TestDb.AddTaxDifferencesAsync(db, companyId);
@@ -118,6 +119,46 @@ public class MigrationTests
             conn?.Dispose();
         }
     }
+
+    /// <summary>
+    /// Inserts a row with the given values and a neutral value for every other NOT NULL column of the table as it exists
+    /// in this database. Returns the new id.
+    /// </summary>
+    private static async Task<int> InsertAsync(AccAIDbContext db, string table, Dictionary<string, object> values)
+    {
+        var pg = db.Database.IsNpgsql();
+        var columns = pg
+            ? await db.Database.SqlQueryRaw<ColumnInfo>(
+                "SELECT column_name AS \"Name\", data_type AS \"Type\", (is_nullable = 'NO') AS \"NotNull\", (column_default IS NOT NULL OR is_identity = 'YES') AS \"HasDefault\" " +
+                "FROM information_schema.columns WHERE table_schema = 'public' AND table_name = {0}", table).ToListAsync()
+            : await db.Database.SqlQueryRaw<ColumnInfo>(
+                "SELECT name AS \"Name\", type AS \"Type\", \"notnull\" = 1 AS \"NotNull\", (dflt_value IS NOT NULL OR pk = 1) AS \"HasDefault\" FROM pragma_table_info({0})", table).ToListAsync();
+        var row = new Dictionary<string, object>(values);
+        foreach (var c in columns.Where(c => c.NotNull && !c.HasDefault && c.Name != "Id" && !row.ContainsKey(c.Name)))
+        {
+            var type = c.Type.ToLowerInvariant();
+            row[c.Name] = type.Contains("bool") ? false
+                : type.Contains("date") && !type.Contains("time") ? new DateOnly(2026, 1, 1)
+                : type.Contains("timestamp") ? DateTime.UtcNow
+                : type.Contains("int") ? 0
+                : type.Contains("numeric") ? 0m
+                // SQLite keeps decimals in TEXT columns too, so "0" reads back as a number as well as a string.
+                : (object)(pg ? "" : "0");
+        }
+        if (!pg)
+        {
+            // SQLite stores dates and decimals as text in this model.
+            foreach (var k in row.Keys.ToList())
+                row[k] = row[k] switch { DateOnly d => d.ToString("yyyy-MM-dd"), decimal m => m.ToString(System.Globalization.CultureInfo.InvariantCulture), var v => v };
+            if (table == "FiscalYears") { row["StartDate"] = "2026-01-01"; row["EndDate"] = "2026-12-31"; }
+        }
+        else if (table == "FiscalYears") { row["StartDate"] = new DateOnly(2026, 1, 1); row["EndDate"] = new DateOnly(2026, 12, 31); }
+        var names = row.Keys.ToList();
+        var sql = $"INSERT INTO \"{table}\" ({string.Join(", ", names.Select(n => $"\"{n}\""))}) VALUES ({string.Join(", ", names.Select((_, i) => "{" + i + "}"))}) RETURNING \"Id\"";
+        return (await db.Database.SqlQueryRaw<int>(sql, names.Select(n => row[n]).ToArray()).ToListAsync()).Single();
+    }
+
+    private sealed record ColumnInfo(string Name, string Type, bool NotNull, bool HasDefault);
 
     private static async Task<List<string>> TablesAsync(AccAIDbContext db)
     {

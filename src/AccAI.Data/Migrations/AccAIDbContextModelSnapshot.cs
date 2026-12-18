@@ -194,6 +194,24 @@ namespace AccAI.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("SaftOwnershipCode")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SaftUltimateOwnerCountry")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SaftUltimateOwnerNameBg")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SaftUltimateOwnerNameForeignCyrillic")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SaftUltimateOwnerNameForeignLatin")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SaftUltimateOwnerUic")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("VatNumber")
                         .HasColumnType("TEXT");
 

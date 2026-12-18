@@ -6,8 +6,16 @@
 <Errors List="ErrorList" Notice="@Notice" />
 <h2>1. Схема на НАП</h2>
 @{ var info = NapSchemaStore.Info(); }
-<p>Файловете се проверяват спрямо XSD схемата на НАП, версия <b>@info.Version</b>@(info.UserLoaded ? $", заредена от администратора на сървъра на {info.LoadedAt:dd.MM.yyyy}" : " (вграденото копие)").
+<p>Файловете се проверяват спрямо XSD схемата на НАП, версия по съдържание <b>@info.Version</b>@(info.DeclaredVersion != info.Version ? $" (атрибутът version в самия файл е {info.DeclaredVersion})" : "")@(info.UserLoaded ? $", заредена от администратора на сървъра на {info.LoadedAt:dd.MM.yyyy}" : " (вграденото копие)").
     <span class="muted small">SHA-256: @info.Sha256</span></p>
+@if (!info.UserLoaded)
+{
+    <p class="muted small">Контролната сума на вграденото копие не е сверена с файла на сайта на НАП. За сигурност изтеглете официалната схема и я заредете; AccAI ще покаже дали съвпада.</p>
+}
+else if (!info.MatchesBuiltIn)
+{
+    <p class="muted small">Заредената схема се различава от вграденото копие. Проверката ползва заредената.</p>
+}
 <p><a href="@NapSchemaStore.OfficialPage" target="_blank" rel="noopener">Страницата на НАП за SAF-T</a></p>
 <h2>2. Месечен файл</h2>
 <div class="toolbar">
@@ -44,9 +52,16 @@
                 xml = await S.Run(s => new SaftExporter(s.Db).MonthlyAsync(company.Id, y, m));
                 _errors = SaftExporter.Validate(xml);
             })) return;
-        _result = _errors.Count == 0
-            ? "Файлът е създаден и отговаря на схемата. Качете го ръчно в портала на НАП."
-            : $"Файлът е създаден, но има {_errors.Count} несъответствия със схемата. Поправете данните и създайте файла отново:\n\n" + string.Join("\n", _errors);
-        await DownloadAsync($"SAFT_{company.Eik}_{y}{m:D2}.xml", xml!, "application/xml");
+        if (_errors.Count > 0)
+        {
+            // An invalid file is not offered for download, so it cannot be uploaded to NAP by mistake.
+            _result = $"Файлът НЕ е изтеглен: има {_errors.Count} несъответствия със схемата на НАП. Поправете данните и създайте файла отново:\n\n" + string.Join("\n", _errors);
+            return;
+        }
+        var name = SaftExporter.FileName(company, y, m);
+        _result = $"Файлът {name} е създаден, проверен спрямо схемата и изтеглен. Той НЕ е подаден към НАП.\n" +
+                  "Следващи стъпки: 1) прегледайте съдържанието; 2) подайте го през портала за електронни услуги на НАП с квалифициран електронен подпис " +
+                  "(на представляващия или на упълномощено лице) в законовия срок; 3) запазете входящия номер/протокола от НАП. AccAI не подписва и не подава файлове.";
+        await DownloadAsync(name, xml!, "application/xml");
     }
 }

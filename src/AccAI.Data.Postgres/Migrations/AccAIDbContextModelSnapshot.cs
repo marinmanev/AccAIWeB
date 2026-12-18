@@ -207,6 +207,24 @@ namespace AccAI.Data.Postgres.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("SaftOwnershipCode")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SaftUltimateOwnerCountry")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SaftUltimateOwnerNameBg")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SaftUltimateOwnerNameForeignCyrillic")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SaftUltimateOwnerNameForeignLatin")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SaftUltimateOwnerUic")
+                        .HasColumnType("text");
+
                     b.Property<string>("VatNumber")
                         .HasColumnType("text");
 

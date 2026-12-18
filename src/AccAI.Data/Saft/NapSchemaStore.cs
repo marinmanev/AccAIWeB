@@ -6,7 +6,8 @@ using System.Xml.Schema;
 namespace AccAI.Data.Saft;
 
 /// <summary>Where the SAF-T schema comes from: the official file the user loaded, or the copy built into AccAI.</summary>
-public sealed record SchemaInfo(bool UserLoaded, string Version, string Sha256, string? Path, DateTime? LoadedAt);
+public sealed record SchemaInfo(bool UserLoaded, string Version, string Sha256, string? Path, DateTime? LoadedAt,
+    string DeclaredVersion = "", bool MatchesBuiltIn = false);
 
 /// <summary>
 /// NAP publishes the official SAF-T schema on nra.bg. AccAI ships a copy (v1.0.3), but the user is asked to load the
@@ -14,6 +15,24 @@ public sealed record SchemaInfo(bool UserLoaded, string Version, string Sha256, 
 /// </summary>
 public static class NapSchemaStore
 {
+    /// <summary>
+    /// SHA-256 of the built-in copy. It has the content of schema 1.0.3 (NRA order З-ЦУ-30-1797/13.10.2026, in force for files
+    /// from 01.11.2026): Asset/NonDepreciableAssetDetails, optional StartUpDate, repeatable InvoiceSettlement. Its root
+    /// "version" attribute still says 1.0.2. This hash has NOT been compared with the file on nra.bg (not reachable from the
+    /// build environment): load the official file on the SAF-T page, AccAI shows whether it matches.
+    /// </summary>
+    public const string BuiltInSha256 = "a152c5d02f359d7d1c132121d82db63492eed23cf0475b85f27069a2074d188f";
+
+    /// <summary>Version by content, not by file name or the root attribute, which can disagree.</summary>
+    public static string ContentVersion(byte[] xsd)
+    {
+        var doc = XDocument.Load(new MemoryStream(xsd));
+        XNamespace xs = "http://www.w3.org/2001/XMLSchema";
+        var names = doc.Descendants(xs + "element").Select(e => (string?)e.Attribute("name")).ToHashSet();
+        if (names.Contains("NonDepreciableAssetDetails")) return "1.0.3";
+        return (string?)doc.Root?.Attribute("version") ?? "?";
+    }
+
     public const string OfficialPage =
         "https://nra.bg/wps/portal/nra/proekti/sistema-za-schetovodno-otchitane/zapoved%20na%20izpulnitelnia%20director%20za%20podavane%20na%20saf-t";
 
@@ -72,11 +91,12 @@ public static class NapSchemaStore
     public static SchemaInfo Info()
     {
         var bytes = SchemaBytes();
-        var version = (string?)XDocument.Load(new MemoryStream(bytes)).Root?.Attribute("version") ?? "?";
+        var declared = (string?)XDocument.Load(new MemoryStream(bytes)).Root?.Attribute("version") ?? "?";
+        var version = ContentVersion(bytes);
         var sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         return HasUserSchema
-            ? new SchemaInfo(true, version, sha, UserSchemaPath, File.GetLastWriteTime(UserSchemaPath))
-            : new SchemaInfo(false, version, sha, null, null);
+            ? new SchemaInfo(true, version, sha, UserSchemaPath, File.GetLastWriteTime(UserSchemaPath), declared, sha == BuiltInSha256)
+            : new SchemaInfo(false, version, sha, null, null, declared, sha == BuiltInSha256);
     }
 
     public static XmlSchemaSet SchemaSet()
