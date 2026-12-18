@@ -80,7 +80,7 @@ public class Payslip
     public int WorkingDays { get; set; }       // работни дни в месеца
     public int DaysWorked { get; set; }
     public int PaidLeaveDays { get; set; }
-    public int SickDaysEmployer { get; set; }  // first 3 days, paid by the employer
+    public int SickDaysEmployer { get; set; }  // first 2 working days per eligible incapacity episode
     public int SickDaysNoi { get; set; }       // paid by НОИ
     public int MaternityDays { get; set; }
     public int UnpaidDays { get; set; }
