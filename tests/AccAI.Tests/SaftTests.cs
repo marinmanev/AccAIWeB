@@ -28,7 +28,7 @@ public class SaftTests
             Lines =
             {
                 new DocumentLine { Description = "Счетоводни услуги", Quantity = 2, Unit = "ч", UnitPrice = 50m, VatRate = 20, AccountId = (await t.Acc("703")).Id },
-                new DocumentLine { Description = "Книга", Quantity = 1, UnitPrice = 10m, VatRate = 9, AccountId = (await t.Acc("703")).Id },
+                new DocumentLine { Description = "Книга", Quantity = 1, UnitPrice = 10m, VatRate = 9, ReducedVatCategory = ReducedVatCategory.BooksAndPeriodicals, AccountId = (await t.Acc("703")).Id },
             },
         };
         await t.Documents.SaveDraftAsync(sale);
