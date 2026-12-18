@@ -304,7 +304,7 @@ public class PayrollTests
         e.CompanyId = t.Company.Id;
         e.NkpdCode = "24112001";
         await svc.SaveEmployeeAsync(e);
-        await svc.CalculateAsync(t.Company.Id, 2026, 3);
+        var run = await svc.CalculateAsync(t.Company.Id, 2026, 3);
         t.Db.Absences.Add(new Absence
         {
             EmployeeId = e.Id, Type = AbsenceType.UnpaidLeave,
