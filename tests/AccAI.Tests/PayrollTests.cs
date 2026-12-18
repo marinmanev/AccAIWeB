@@ -121,6 +121,32 @@ public class PayrollTests
     }
 
     [Fact]
+    public async Task SickLeaveContinuationInheritsInsuranceServiceFromFirstRecord()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new PayrollService(t.Db, t.Ledger);
+        var employee = Emp();
+        employee.CompanyId = t.Company.Id;
+        await svc.SaveEmployeeAsync(employee);
+
+        var first = await svc.SaveAbsenceAsync(new Absence
+        {
+            EmployeeId = employee.Id, Type = AbsenceType.SickLeave,
+            From = new DateOnly(2026, 3, 9), To = new DateOnly(2026, 3, 10),
+            SickLeaveReason = SickLeaveReason.GeneralIllness,
+            SicknessInsuranceServiceMonthsAtStart = 6.25m,
+        });
+        var continuation = await svc.SaveAbsenceAsync(new Absence
+        {
+            EmployeeId = employee.Id, Type = AbsenceType.SickLeave,
+            From = new DateOnly(2026, 3, 11), To = new DateOnly(2026, 3, 13),
+        });
+
+        Assert.Equal(first.SickLeaveReason, continuation.SickLeaveReason);
+        Assert.Equal(6.25m, continuation.SicknessInsuranceServiceMonthsAtStart);
+    }
+
+    [Fact]
     public async Task GeneralIllnessRequiresServiceMonthsToBeVerified()
     {
         await using var t = await TestDb.CreateAsync();
