@@ -18,6 +18,15 @@ public sealed record TaxResearchDevelopmentExpenseRow(
     bool OtherRequirementsConfirmed, bool CapitalizedAsIntangibleAsset,
     bool QualifiesForArt69Paragraph1, decimal AdditionalReduction, string? EvidenceReference);
 
+public sealed record TaxDifferenceReversalRegisterRow(
+    int Id, int Year, decimal Amount, string? LegalBasis, string? EvidenceReference);
+
+public sealed record TaxDifferenceRegisterRow(
+    int Id, int OriginYear, string Description, TaxDifferenceNature Nature,
+    TaxDifferenceDirection Direction, decimal Amount, decimal ReversedAmount,
+    decimal RemainingAmount, int? ExpectedReversalYear, string? LegalBasis,
+    string? EvidenceReference, IReadOnlyList<TaxDifferenceReversalRegisterRow> Reversals);
+
 /// <summary>Year-end closing (годишно приключване), corporate tax and the annual financial statements.</summary>
 public class ClosingService(AccAIDbContext db, LedgerService ledger)
 {
@@ -135,6 +144,167 @@ public class ClosingService(AccAIDbContext db, LedgerService ledger)
         await db.SaveChangesAsync();
     }
 
+    public async Task<List<TaxDifferenceRegisterRow>> TaxDifferencesAsync(int companyId)
+    {
+        var entries = await db.TaxDifferences.AsNoTracking()
+            .Where(x => x.CompanyId == companyId)
+            .OrderBy(x => x.OriginYear).ThenBy(x => x.Id).ToListAsync();
+        var reversals = await db.TaxDifferenceReversals.AsNoTracking()
+            .Where(x => x.CompanyId == companyId)
+            .OrderBy(x => x.Year).ThenBy(x => x.Id).ToListAsync();
+
+        return entries.Select(entry =>
+        {
+            var rows = reversals.Where(x => x.TaxDifferenceId == entry.Id).ToList();
+            var reversed = rows.Sum(x => x.Amount);
+            return new TaxDifferenceRegisterRow(
+                entry.Id, entry.OriginYear, entry.Description, entry.Nature, entry.Direction,
+                entry.Amount, reversed, Math.Max(entry.Amount - reversed, 0m),
+                entry.ExpectedReversalYear, entry.LegalBasis, entry.EvidenceReference,
+                rows.Select(x => new TaxDifferenceReversalRegisterRow(
+                    x.Id, x.Year, x.Amount, x.LegalBasis, x.EvidenceReference)).ToList());
+        }).ToList();
+    }
+
+    public async Task<TaxDifference> SaveTaxDifferenceAsync(TaxDifference difference)
+    {
+        var errors = new List<string>();
+        if (difference.CompanyId == 0) errors.Add("Изберете фирма за данъчната разлика.");
+        if (difference.OriginYear < 2000 || difference.OriginYear > DateTime.Today.Year)
+            errors.Add("Годината на възникване на данъчната разлика е невалидна.");
+        if (string.IsNullOrWhiteSpace(difference.Description))
+            errors.Add("Въведете описание на данъчната разлика.");
+        if (difference.Amount <= 0m) errors.Add("Сумата на данъчната разлика трябва да е положителна.");
+        if (!Enum.IsDefined(typeof(TaxDifferenceNature), difference.Nature))
+            errors.Add("Изберете постоянна или временна разлика.");
+        if (!Enum.IsDefined(typeof(TaxDifferenceDirection), difference.Direction))
+            errors.Add("Изберете увеличение или намаление на данъчния резултат.");
+        if (difference.Nature == TaxDifferenceNature.Temporary &&
+            (difference.ExpectedReversalYear is null || difference.ExpectedReversalYear <= difference.OriginYear))
+            errors.Add("За временна разлика посочете очаквана година на обратно проявление след годината на възникване.");
+        if (difference.Nature == TaxDifferenceNature.Permanent && difference.ExpectedReversalYear is not null)
+            errors.Add("Постоянната разлика не може да има година на обратно проявление.");
+        if (await db.FiscalYears.AnyAsync(f => f.CompanyId == difference.CompanyId &&
+                                               f.Year == difference.OriginYear && f.IsClosed))
+            errors.Add("Финансовата година е приключена. Отворете я, преди да променяте данъчни разлики.");
+
+        var existing = await db.TaxDifferences.SingleOrDefaultAsync(x =>
+            x.Id == difference.Id && x.CompanyId == difference.CompanyId);
+        if (difference.Id != 0 && existing is null) errors.Add("Записът за данъчната разлика не е намерен.");
+        if (existing is not null && await db.TaxDifferenceReversals.AnyAsync(x => x.TaxDifferenceId == existing.Id))
+            errors.Add("Данъчната разлика вече има обратно проявление и не може да бъде редактирана.");
+        if (errors.Count > 0) throw new ValidationFailedException(errors);
+
+        difference.Description = difference.Description.Trim();
+        difference.LegalBasis = string.IsNullOrWhiteSpace(difference.LegalBasis) ? null : difference.LegalBasis.Trim();
+        difference.EvidenceReference = string.IsNullOrWhiteSpace(difference.EvidenceReference) ? null : difference.EvidenceReference.Trim();
+        if (existing is null)
+            db.TaxDifferences.Add(difference);
+        else
+        {
+            existing.OriginYear = difference.OriginYear;
+            existing.Description = difference.Description;
+            existing.Nature = difference.Nature;
+            existing.Direction = difference.Direction;
+            existing.Amount = difference.Amount;
+            existing.ExpectedReversalYear = difference.ExpectedReversalYear;
+            existing.LegalBasis = difference.LegalBasis;
+            existing.EvidenceReference = difference.EvidenceReference;
+            difference = existing;
+        }
+        await db.SaveChangesAsync();
+        return difference;
+    }
+
+    public async Task DeleteTaxDifferenceAsync(int companyId, int id)
+    {
+        var difference = await db.TaxDifferences.SingleOrDefaultAsync(x =>
+            x.Id == id && x.CompanyId == companyId)
+            ?? throw new ValidationFailedException(new[] { "Записът за данъчната разлика не е намерен." });
+        if (await db.TaxDifferenceReversals.AnyAsync(x => x.TaxDifferenceId == id))
+            throw new ValidationFailedException(new[] { "Временната разлика вече има обратно проявление и не може да бъде изтрита." });
+        if (await db.FiscalYears.AnyAsync(f => f.CompanyId == companyId && f.Year == difference.OriginYear && f.IsClosed))
+            throw new ValidationFailedException(new[] { "Финансовата година е приключена. Отворете я, преди да изтривате данъчни разлики." });
+        db.TaxDifferences.Remove(difference);
+        await db.SaveChangesAsync();
+    }
+
+    public async Task<TaxDifferenceReversal> SaveTaxDifferenceReversalAsync(TaxDifferenceReversal reversal)
+    {
+        var errors = new List<string>();
+        if (reversal.CompanyId == 0) errors.Add("Изберете фирма за обратното проявление.");
+        if (reversal.Year < 2000 || reversal.Year > DateTime.Today.Year)
+            errors.Add("Годината на обратно проявление е невалидна.");
+        if (reversal.Amount <= 0m) errors.Add("Сумата на обратното проявление трябва да е положителна.");
+        var origin = await db.TaxDifferences.SingleOrDefaultAsync(x =>
+            x.Id == reversal.TaxDifferenceId && x.CompanyId == reversal.CompanyId);
+        if (origin is null)
+            errors.Add("Не е намерена първоначалната данъчна разлика.");
+        else
+        {
+            if (origin.Nature != TaxDifferenceNature.Temporary)
+                errors.Add("Обратно проявление може да се запише само за временна данъчна разлика.");
+            if (reversal.Year <= origin.OriginYear)
+                errors.Add("Обратното проявление трябва да е в година след възникването на разликата.");
+            var prior = await db.TaxDifferenceReversals.Where(x =>
+                    x.CompanyId == reversal.CompanyId &&
+                    x.TaxDifferenceId == reversal.TaxDifferenceId &&
+                    x.Id != reversal.Id)
+                .Select(x => new { x.Amount }).ToListAsync();
+            if (prior.Sum(x => x.Amount) + reversal.Amount > origin.Amount)
+                errors.Add("Общата сума на обратните проявления не може да надвишава първоначалната временна разлика.");
+        }
+        if (await db.FiscalYears.AnyAsync(f => f.CompanyId == reversal.CompanyId &&
+                                               f.Year == reversal.Year && f.IsClosed))
+            errors.Add("Финансовата година е приключена. Отворете я, преди да записвате обратно проявление.");
+
+        var existing = await db.TaxDifferenceReversals.SingleOrDefaultAsync(x =>
+            x.Id == reversal.Id && x.CompanyId == reversal.CompanyId);
+        if (reversal.Id != 0 && existing is null) errors.Add("Записът за обратно проявление не е намерен.");
+        if (errors.Count > 0) throw new ValidationFailedException(errors);
+
+        reversal.LegalBasis = string.IsNullOrWhiteSpace(reversal.LegalBasis) ? null : reversal.LegalBasis.Trim();
+        reversal.EvidenceReference = string.IsNullOrWhiteSpace(reversal.EvidenceReference) ? null : reversal.EvidenceReference.Trim();
+        if (existing is null)
+            db.TaxDifferenceReversals.Add(reversal);
+        else
+        {
+            existing.Year = reversal.Year;
+            existing.Amount = reversal.Amount;
+            existing.LegalBasis = reversal.LegalBasis;
+            existing.EvidenceReference = reversal.EvidenceReference;
+            reversal = existing;
+        }
+        await db.SaveChangesAsync();
+        return reversal;
+    }
+
+    public async Task DeleteTaxDifferenceReversalAsync(int companyId, int id)
+    {
+        var reversal = await db.TaxDifferenceReversals.SingleOrDefaultAsync(x =>
+            x.Id == id && x.CompanyId == companyId)
+            ?? throw new ValidationFailedException(new[] { "Записът за обратно проявление не е намерен." });
+        if (await db.FiscalYears.AnyAsync(f => f.CompanyId == companyId && f.Year == reversal.Year && f.IsClosed))
+            throw new ValidationFailedException(new[] { "Финансовата година е приключена. Отворете я, преди да изтривате обратно проявление." });
+        db.TaxDifferenceReversals.Remove(reversal);
+        await db.SaveChangesAsync();
+    }
+
+    private async Task<TaxDifferenceYearTotals> TaxDifferenceTotalsAsync(int companyId, int year)
+    {
+        var differences = await db.TaxDifferences.AsNoTracking()
+            .Where(x => x.CompanyId == companyId)
+            .Select(x => new TaxDifferenceAmount(
+                x.Id, x.OriginYear, x.Nature, x.Direction, x.Amount))
+            .ToListAsync();
+        var reversals = await db.TaxDifferenceReversals.AsNoTracking()
+            .Where(x => x.CompanyId == companyId && x.Year == year)
+            .Select(x => new TaxDifferenceReversalAmount(
+                x.Id, x.TaxDifferenceId, x.Year, x.Amount))
+            .ToListAsync();
+        return TaxDifferenceCalculator.Calculate(year, differences, reversals);
+    }
+
     private async Task<decimal> ResearchDevelopmentReductionAsync(int companyId, int year)
     {
         var expenses = await db.TaxResearchDevelopmentExpenses
@@ -226,10 +396,12 @@ public class ClosingService(AccAIDbContext db, LedgerService ledger)
             tax += r.AccumulatedTax - (b?.AccumulatedTax ?? 0);
         }
         var rdReduction = await ResearchDevelopmentReductionAsync(companyId, year);
-        var taxResult = beforeTax + accounting - tax + inputs.OtherIncreases - inputs.OtherDecreases - rdReduction;
+        var taxDifferences = await TaxDifferenceTotalsAsync(companyId, year);
+        var taxResult = beforeTax + accounting - tax + inputs.OtherIncreases - inputs.OtherDecreases +
+            taxDifferences.Increases - taxDifferences.Decreases - rdReduction;
         var lossCarryForward = await CalculateTaxLossCarryForwardAsync(companyId, year, Math.Max(taxResult, 0));
         return new TaxComputation(beforeTax, accounting, tax, inputs.OtherIncreases, inputs.OtherDecreases,
-            lossCarryForward.AvailableLosses, lossCarryForward, rdReduction);
+            lossCarryForward.AvailableLosses, lossCarryForward, rdReduction, taxDifferences);
     }
 
     /// <summary>
