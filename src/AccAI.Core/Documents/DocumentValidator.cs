@@ -12,6 +12,14 @@ public static class DocumentValidator
 
         if (doc.ContactId == 0) errors.Add("Изберете контрагент.");
         if (doc.Lines.Count == 0) errors.Add("Документът няма редове.");
+        if (!Enum.IsDefined(typeof(VatTurnoverOverride), doc.VatTurnoverOverride))
+            errors.Add("Изберете валидна класификация на оборота по чл. 168в ЗДДС.");
+        if (doc.Direction == DocumentDirection.Sale &&
+            doc.VatTurnoverOverride is VatTurnoverOverride.Include or VatTurnoverOverride.Exclude &&
+            string.IsNullOrWhiteSpace(doc.VatTurnoverNote))
+            errors.Add("При ръчно включване или изключване на документ от оборота по чл. 168в посочете основание.");
+        if (doc.Direction == DocumentDirection.Purchase && doc.VatTurnoverOverride != VatTurnoverOverride.Automatic)
+            errors.Add("Класификацията на оборота по чл. 168в се използва само за продажбени документи.");
         if (doc.Direction == DocumentDirection.Sale)
         {
             if (doc.VatTreatment == VatTreatment.IntraEuSupply)
