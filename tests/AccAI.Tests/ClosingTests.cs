@@ -89,6 +89,22 @@ public class ClosingTests
     }
 
     [Fact]
+    public void TaxLossRegisterShowsExpiryAndEligibilityForSelectedYear()
+    {
+        Assert.Equal(2025, AccAI.Core.Closing.TaxLossCalculator.LastEligibleYear(2020));
+        Assert.Equal(2031, AccAI.Core.Closing.TaxLossCalculator.LastEligibleYear(2021));
+        Assert.Equal(2036, AccAI.Core.Closing.TaxLossCalculator.LastEligibleYear(2026));
+        Assert.Equal(2037, AccAI.Core.Closing.TaxLossCalculator.LastEligibleYear(2027));
+
+        Assert.False(AccAI.Core.Closing.TaxLossCalculator.IsEligibleForYear(2026, 2020));
+        Assert.True(AccAI.Core.Closing.TaxLossCalculator.IsEligibleForYear(2026, 2021));
+        Assert.False(AccAI.Core.Closing.TaxLossCalculator.IsEligibleForYear(2027, 2020));
+        Assert.True(AccAI.Core.Closing.TaxLossCalculator.IsEligibleForYear(2027, 2021));
+        Assert.True(AccAI.Core.Closing.TaxLossCalculator.IsEligibleForYear(2031, 2021));
+        Assert.False(AccAI.Core.Closing.TaxLossCalculator.IsEligibleForYear(2032, 2021));
+    }
+
+    [Fact]
     public void TaxLossesUseFiveYearsAndNoSeventyPercentCapThrough2026()
     {
         var losses = new[]
