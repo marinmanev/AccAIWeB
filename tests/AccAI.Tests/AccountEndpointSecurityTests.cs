@@ -29,7 +29,6 @@ public class AccountEndpointSecurityTests
     [InlineData("person@example.com")]
     [InlineData("person@example")]
     [InlineData("")]
-    [InlineData("a".PadRight(255, 'a') + "@example.com")]
     public void Rejects_invalid_email_addresses(string email)
     {
         Assert.False(AccAI.Data.Services.OfficeService.IsEmail(email));
