@@ -155,7 +155,7 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
                         (a.To >= start || a.Type == AbsenceType.SickLeave))
             .ToListAsync();
         var history = await db.Set<PayrollRun>().Include(r => r.Payslips)
-            .Where(r => r.CompanyId == companyId &&
+            .Where(r => r.CompanyId == companyId && r.Status == PayrollStatus.Posted &&
                         (r.Year < year || (r.Year == year && r.Month < month)))
             .OrderBy(r => r.Year).ThenBy(r => r.Month).ToListAsync();
 
@@ -164,7 +164,8 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
             var bonus = bonuses?.GetValueOrDefault(e.Id) ?? keep.GetValueOrDefault(e.Id);
             var employeeAbsences = absences.Where(a => a.EmployeeId == e.Id).ToList();
             var leaveBases = BuildPaidLeaveDailyBases(e, employeeAbsences, history, start, end);
-            var slip = PayrollCalculator.Calculate(e, company, year, month, employeeAbsences, bonus, leaveBases);
+            var sickBases = BuildSickLeaveDailyBases(e, employeeAbsences, bonus, year, month);
+            var slip = PayrollCalculator.Calculate(e, company, year, month, employeeAbsences, bonus, leaveBases, sickBases);
             slip.Employee = e;
             run.Payslips.Add(slip);
         }
@@ -274,6 +275,27 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
             var to = absence.To > monthEnd ? monthEnd : absence.To;
             for (var day = from; day <= to; day = day.AddDays(1))
                 if (WorkCalendar.IsWorkingDay(day)) result[day] = dailyBasis;
+        }
+        return result;
+    }
+
+    private static Dictionary<DateOnly, decimal> BuildSickLeaveDailyBases(
+        Employee employee, IReadOnlyCollection<Absence> absences, decimal bonus, int year, int month)
+    {
+        var result = new Dictionary<DateOnly, decimal>();
+        var workingDays = WorkCalendar.WorkingDays(year, month);
+        if (workingDays.Count == 0) return result;
+        var monthEnd = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
+        var experience = Math.Floor(PayrollCalculator.ExperienceYears(employee, monthEnd)) * employee.ExperiencePercentPerYear;
+        // The entity currently stores only fixed salary, seniority and an insurable monthly bonus.
+        // Distribute the known gross monthly components over the month's working days; richer variable
+        // remuneration types require their own payroll components and supporting source records.
+        var daily = employee.BaseSalary * employee.HoursPerDay / 8m / workingDays.Count * (1 + experience / 100m) +
+                    bonus / workingDays.Count;
+        foreach (var episode in PayrollCalculator.SickEpisodes(absences))
+        {
+            foreach (var day in WorkCalendar.WorkingDays(year, month).Where(d => d >= episode.From && d <= episode.To).Take(2))
+                result[day] = daily;
         }
         return result;
     }
