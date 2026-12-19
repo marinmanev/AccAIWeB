@@ -26,6 +26,10 @@
             <button disabled="@(_run is not { Status: PayrollStatus.Draft } || Busy)" @onclick="PostAsync">Осчетоводи</button>
             <button disabled="@(!posted || Busy)" @onclick="UnpostAsync">Сторнирай</button>
         }
+        @if (!RatesConfirmed())
+        {
+            <button disabled="@Busy" @onclick="PreliminaryAsync">Предварително изчисление</button>
+        }
         <button disabled="@(_run == null)" @onclick="ExcelAsync">Експорт в Excel</button>
         <span class="muted">@(_run is null ? "Не е изчислена." : posted ? "Осчетоводена." : "Чернова: проверете и осчетоводете.")</span>
     </div>
@@ -48,6 +52,32 @@
         </table>
     </div>
     @if (!posted && S.CanEdit && _run != null) { <p class="muted small">След промяна на бонус натиснете „Изчисли“ отново.</p> }
+    @if (_preliminary is { } pre && pre.Year == _year && pre.Month == _month)
+    {
+        <section class="card" style="margin-top:16px" data-testid="payroll-preliminary">
+            <h3>@AccAI.Data.Services.PreliminaryPayroll.Label · @pre.Month.ToString("00").@pre.Year</h3>
+            <div class="alert warn">
+                Това не е ведомост: не се записва, не се осчетоводява и не се подава. Изчислени са само сумите, за които има потвърдени нормативни параметри.
+                <ul>@foreach (var n in pre.NotComputed) { <li>@n</li> }</ul>
+            </div>
+            @foreach (var w in pre.Warnings) { <p class="alert warn">@w</p> }
+            <div class="table-wrap">
+                <table class="grid">
+                    <thead><tr><th>Служител</th><th class="num">Раб. дни</th><th class="num">Отраб.</th><th class="num">Отпуск</th><th class="num">Болничен</th><th class="num">Основна</th><th class="num">Стаж</th><th class="num">Отпуск сума</th><th class="num">Бруто (предварително)</th></tr></thead>
+                    <tbody>
+                        @foreach (var r in pre.Rows)
+                        {
+                            var x = r.Earnings;
+                            <tr><td>@r.Employee</td><td class="num">@x.WorkingDays</td><td class="num">@x.DaysWorked</td><td class="num">@x.PaidLeaveDays</td><td class="num">@x.SickDaysEmployer</td>
+                                <td class="num">@Money(x.BasePay)</td><td class="num">@Money(x.ExperiencePay)</td><td class="num">@Money(x.LeavePay)</td>
+                                <td class="num">@Money(x.Gross)@(r.SickPayNotComputed ? " *" : "")</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (pre.Rows.Any(r => r.SickPayNotComputed)) { <p class="muted small">* Без болничните за сметка на работодателя: процентът е от неприетите параметри за периода.</p> }
+        </section>
+    }
 }
 else if (_tab == 1)
 {
@@ -267,6 +297,21 @@ else
             _d6 = await S.Run(s => s.Payroll.D6Async(c, y, m));
         }
         else { _d1 = []; _d6 = []; }
+    }
+
+    private AccAI.Data.Services.PreliminaryPayroll? _preliminary;
+
+    private bool RatesConfirmed()
+    {
+        if (_year < 2000 || _month is < 1 or > 12) return true;
+        try { AccAI.Core.Payroll.PayrollRates.For(new DateOnly(_year, _month, 1).AddMonths(1).AddDays(-1)); return true; }
+        catch (AccAI.Core.Payroll.RegulatoryDataMissingException) { return false; }
+    }
+
+    private async Task PreliminaryAsync()
+    {
+        var (y, m) = (_year, _month);
+        await TryAsync(async () => { _preliminary = await S.Run(s => s.Payroll.PreliminaryAsync(S.CompanyId, y, m)); });
     }
 
     private async Task CalculateAsync()

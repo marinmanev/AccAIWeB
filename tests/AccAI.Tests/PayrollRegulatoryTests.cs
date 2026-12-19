@@ -121,6 +121,63 @@ public class PayrollRegulatoryTests
     }
 
     [Fact]
+    public async Task Employees_can_be_hired_for_2027_against_the_confirmed_minimum_wage()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new PayrollService(t.Db, t.Ledger);
+        var ok = Emp(660m, new DateOnly(2027, 1, 4));
+        ok.CompanyId = t.Company.Id;
+        await svc.SaveEmployeeAsync(ok);
+        var low = Emp(659.99m, new DateOnly(2027, 1, 4));
+        low.Egn = "8802021006";
+        low.CompanyId = t.Company.Id;
+        var ex = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.SaveEmployeeAsync(low));
+        Assert.Equal(["минимална"], ex.Errors.Select(m => m.Contains("минималната работна заплата") ? "минимална" : m).Distinct().ToList());
+    }
+
+    [Fact]
+    public async Task Preliminary_payroll_for_2027_computes_only_confirmed_amounts_and_saves_nothing()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new PayrollService(t.Db, t.Ledger);
+        var e = Emp(2000m);
+        e.CompanyId = t.Company.Id;
+        await svc.SaveEmployeeAsync(e);
+        var below = Emp(630m);
+        below.Egn = "8802021006";
+        below.LastName = "Иванова";
+        below.CompanyId = t.Company.Id;
+        await svc.SaveEmployeeAsync(below);
+        // December 2026 is calculated with confirmed parameters; the preliminary run must not touch it.
+        var december = await svc.CalculateAsync(t.Company.Id, 2026, 12);
+        var decemberNet = december.Payslips.Select(p => p.Net).ToList();
+
+        // The final payroll for January 2027 stays blocked.
+        await Assert.ThrowsAsync<ValidationFailedException>(() => svc.CalculateAsync(t.Company.Id, 2027, 1));
+        var pre = await svc.PreliminaryAsync(t.Company.Id, 2027, 1);
+
+        Assert.False(pre.IsFinal);
+        Assert.Contains(pre.NotComputed, m => m.Contains("2027") && m.Contains("осигуровки"));
+        var row = pre.Rows.Single(r => r.EmployeeId == e.Id).Earnings;
+        // Full month worked: base 2000.00; one full year of service at 0.6% = 12.00; gross 2012.00.
+        Assert.Equal(2000m, row.BasePay);
+        Assert.Equal(12m, row.ExperiencePay);
+        Assert.Equal(2012m, row.Gross);
+        // Nothing that depends on the 2027 social security budget is filled in, and nothing is copied from 2026.
+        Assert.Equal(0m, row.InsurableIncome);
+        Assert.Equal(0m, row.EmployeeContributions);
+        Assert.Equal(0m, row.IncomeTax);
+        Assert.Equal(0m, row.Net);
+        // The confirmed 2027 minimum wage (660 €) is checked.
+        Assert.Contains(pre.Warnings, w => w.Contains("Иванова") && w.Contains("660"));
+
+        await using var check = t.NewContext();
+        var runs = await check.PayrollRuns.Include(r => r.Payslips).ToListAsync();
+        Assert.Equal((2026, 12), (runs.Single().Year, runs.Single().Month));
+        Assert.Equal(decemberNet, runs.Single().Payslips.OrderBy(p => p.Id).Select(p => p.Net).ToList());
+    }
+
+    [Fact]
     public async Task A_missing_minimum_insurable_income_table_stops_the_payroll()
     {
         await using var t = await TestDb.CreateAsync();

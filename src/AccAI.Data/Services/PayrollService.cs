@@ -17,6 +17,21 @@ public sealed record D6Row(string Payment, decimal Amount);
 
 public sealed record LeaveBalanceRow(string Employee, int Entitlement, int Used, int Remaining);
 
+/// <summary>One employee's earnings in a preliminary (non-final) payroll; contributions, tax and net are not computed.</summary>
+public sealed record PreliminaryPayslip(int EmployeeId, string Employee, Payslip Earnings, bool SickPayNotComputed);
+
+/// <summary>
+/// A preliminary payroll: only what the confirmed normative data allows (working days, absences, base pay, seniority,
+/// leave pay, bonus, minimum wage check). It is never saved, cannot be posted and is not a payroll sheet.
+/// </summary>
+public sealed record PreliminaryPayroll(
+    int Year, int Month, IReadOnlyList<PreliminaryPayslip> Rows,
+    IReadOnlyList<string> NotComputed, IReadOnlyList<string> Warnings)
+{
+    public bool IsFinal => false;
+    public const string Label = "НЕОКОНЧАТЕЛНО – предварително изчисление";
+}
+
 public class PayrollService(AccAIDbContext db, LedgerService ledger)
 {
     // Employees
@@ -266,6 +281,54 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         }
         await db.SaveChangesAsync();
         return run;
+    }
+
+    /// <summary>
+    /// Preliminary calculation for a month whose payroll cannot be calculated yet (for example 2027 before the
+    /// social security budget act is promulgated). Uses only confirmed data, writes nothing to the database and
+    /// never copies rates from another year. Contributions, insurable income, tax and net are listed as not computed.
+    /// </summary>
+    public async Task<PreliminaryPayroll> PreliminaryAsync(int companyId, int year, int month, IReadOnlyDictionary<int, decimal>? bonuses = null)
+    {
+        var start = new DateOnly(year, month, 1);
+        var end = start.AddMonths(1).AddDays(-1);
+        var employees = await db.Set<Employee>().AsNoTracking()
+            .Where(e => e.CompanyId == companyId && e.StartDate <= end && (e.EndDate == null || e.EndDate >= start)).ToListAsync();
+        var absences = await db.Set<Absence>().AsNoTracking()
+            .Where(a => a.Employee!.CompanyId == companyId && a.From <= end && (a.To >= start || a.Type == AbsenceType.SickLeave))
+            .ToListAsync();
+        var history = await db.Set<PayrollRun>().AsNoTracking().Include(r => r.Payslips)
+            .Where(r => r.CompanyId == companyId && r.Status == PayrollStatus.Posted &&
+                        (r.Year < year || (r.Year == year && r.Month < month)))
+            .OrderBy(r => r.Year).ThenBy(r => r.Month).ToListAsync();
+
+        var notComputed = new List<string>();
+        var warnings = new List<string>();
+        PayrollRates? rates = null;
+        try { rates = PayrollRates.For(end); }
+        catch (RegulatoryDataMissingException ex)
+        {
+            notComputed.Add("Осигурителен доход, осигуровки, ДДФЛ, нето и болничните за сметка на работодателя не са изчислени: " + ex.Message);
+        }
+        try
+        {
+            var wage = MinimumWage.For(start);
+            foreach (var e in employees.Where(e => e.BaseSalary < wage.Monthly))
+                warnings.Add($"{e.FullName}: основната заплата {e.BaseSalary:N2} е под минималната работна заплата {wage.Monthly:N2} евро от {wage.ValidFrom:dd.MM.yyyy} г.");
+        }
+        catch (RegulatoryDataMissingException ex) { notComputed.Add("Проверката за минимална работна заплата не е извършена: " + ex.Message); }
+
+        var rows = new List<PreliminaryPayslip>();
+        foreach (var e in employees.OrderBy(e => e.LastName))
+        {
+            var bonus = bonuses?.GetValueOrDefault(e.Id) ?? 0m;
+            var own = absences.Where(a => a.EmployeeId == e.Id).ToList();
+            var leaveBases = BuildPaidLeaveDailyBases(e, own, history, start, end);
+            var sickBases = BuildSickLeaveDailyBases(e, own, bonus, year, month);
+            var slip = PayrollCalculator.Earnings(e, year, month, own, bonus, leaveBases, sickBases, rates?.EmployerSickPayPercent);
+            rows.Add(new PreliminaryPayslip(e.Id, e.FullName, slip, rates is null && slip.SickDaysEmployer > 0));
+        }
+        return new PreliminaryPayroll(year, month, rows, notComputed, warnings);
     }
 
     /// <summary>
