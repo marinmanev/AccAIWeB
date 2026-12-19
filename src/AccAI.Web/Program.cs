@@ -4,6 +4,8 @@ using AccAI.Data;
 using AccAI.Data.Postgres;
 using AccAI.Web;
 using AccAI.Web.Components;
+using AccAI.Web.Regulatory;
+using AccAI.Data.Regulatory;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -84,9 +86,51 @@ builder.Services.AddSingleton<LegalOptions>(_ => config.GetSection("Legal").Get<
 builder.Services.AddSingleton<SignUpOptions>(_ => config.GetSection("SignUp").Get<SignUpOptions>() ?? new SignUpOptions());
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 
+// Regulatory Intelligence Center: monitors the official sources, analyses new acts and prepares rule versions.
+// Nothing becomes active without approval by a person listed in Regulatory:Administrators.
+var monitorOptions = config.GetSection("Regulatory:Monitor").Get<RegulatoryMonitorOptions>() ?? new RegulatoryMonitorOptions();
+var sourceOptions = config.GetSection("Regulatory:Sources").Get<RegulatorySourceOptions>() ?? new RegulatorySourceOptions();
+var smtpOptions = config.GetSection("Regulatory:Smtp").Get<SmtpOptions>() ?? new SmtpOptions();
+var gitHubOptions = config.GetSection("Regulatory:GitHub").Get<GitHubProposalOptions>() ?? new GitHubProposalOptions();
+var archiveRoot = Path.IsPathRooted(monitorOptions.StoragePath) ? monitorOptions.StoragePath : Path.Combine(builder.Environment.ContentRootPath, monitorOptions.StoragePath);
+builder.Services.AddSingleton(monitorOptions);
+builder.Services.AddSingleton(sourceOptions);
+builder.Services.AddSingleton(new RegulatoryDocumentStore(archiveRoot));
+builder.Services.AddSingleton<RegulatoryAccess>();
+builder.Services.AddSingleton<RegulatoryMonitorTrigger>();
+builder.Services.AddSingleton(_ => new RetryPolicy(4, TimeSpan.FromSeconds(5)));
+builder.Services.AddSingleton<IGazetteSource>(sp => new StateGazetteClient(
+    new HttpClient { Timeout = TimeSpan.FromSeconds(sourceOptions.TimeoutSeconds) }, sourceOptions, sp.GetRequiredService<RetryPolicy>()));
+builder.Services.AddSingleton<IRegulatoryEmailSender?>(_ => smtpOptions.IsConfigured ? new SmtpRegulatoryEmailSender(smtpOptions) : null);
+builder.Services.AddSingleton<IRegulatoryAi?>(sp =>
+{
+    // AI is optional and uses the server's own key; the deterministic analyzer always runs.
+    var key = config["Regulatory:Ai:ApiKey"] is { Length: > 0 } k ? k : sp.GetRequiredService<AssistantUsage>().ServerKey;
+    if (!config.GetValue("Regulatory:Ai:Enabled", false) || key is null) return null;
+    return new ClaudeRegulatoryAi(new Anthropic.AnthropicClient { ApiKey = key }, config["Regulatory:Ai:Model"] ?? "claude-opus-5-5");
+});
+builder.Services.AddSingleton(sp => new RegulatoryNotifier(sp.GetService<IRegulatoryEmailSender?>(), sp.GetRequiredService<TimeProvider>()));
+builder.Services.AddSingleton(sp => new RegulatoryDocumentAnalyzer(sp.GetService<IRegulatoryAi?>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<RegulatoryNotifier>()));
+builder.Services.AddSingleton(sp => new RegulatoryMonitor(
+    () => new AccAIDbContext(options, new RegulatoryActor("system:monitor")),
+    sp.GetRequiredService<IGazetteSource>(), sp.GetRequiredService<RegulatoryDocumentStore>(), sp.GetRequiredService<RegulatoryDocumentAnalyzer>(),
+    monitorOptions, sourceOptions, null, sp.GetRequiredService<ILogger<RegulatoryMonitor>>(), sp.GetRequiredService<TimeProvider>()));
+builder.Services.AddSingleton(sp => new RegulatoryCenterService(
+    user => new AccAIDbContext(options, new RegulatoryActor(user)),
+    sp.GetRequiredService<RegulatoryMonitor>(), sp.GetRequiredService<RegulatoryDocumentAnalyzer>(), sp.GetRequiredService<RegulatoryDocumentStore>(),
+    sp.GetRequiredService<IGazetteSource>(), sourceOptions,
+    gitHubOptions.IsConfigured ? new LogicChangePublisher(new HttpClient(), gitHubOptions) : null,
+    sp.GetRequiredService<TimeProvider>()));
+builder.Services.AddHostedService<RegulatoryMonitorService>();
+
 var app = builder.Build();
 
-using (var db = new AccAIDbContext(options)) Database.Migrate(db);
+using (var db = new AccAIDbContext(options))
+{
+    Database.Migrate(db);
+    // The verified static tables become the first versions of the normative rules (once).
+    await new RegulatoryRuleEngine(db).SeedBaselineAsync();
+}
 
 app.UseForwardedHeaders();
 if (!app.Environment.IsDevelopment())
@@ -114,6 +158,7 @@ app.UseAntiforgery();
 
 app.MapGet("/health", () => Results.Ok("ok")).AllowAnonymous();
 AccountEndpoints.Map(app);
+RegulatoryEndpoints.Map(app);
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
 await app.RunAsync();

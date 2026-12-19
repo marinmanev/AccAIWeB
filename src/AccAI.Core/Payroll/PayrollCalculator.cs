@@ -13,11 +13,13 @@ public static class PayrollCalculator
     public static Payslip Calculate(
         Employee e, Company company, int year, int month, IEnumerable<Absence> absences, decimal bonus = 0,
         IReadOnlyDictionary<DateOnly, decimal>? paidLeaveDailyBases = null,
-        IReadOnlyDictionary<DateOnly, decimal>? sickLeaveDailyBases = null)
+        IReadOnlyDictionary<DateOnly, decimal>? sickLeaveDailyBases = null,
+        PayrollRates? rates = null)
     {
         var workingDays = WorkCalendar.WorkingDays(year, month);
         var monthEnd = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
-        var rates = PayrollRates.For(monthEnd);
+        // The caller passes the rates resolved from the versioned rule store; without them the verified static table applies.
+        rates ??= PayrollRates.For(monthEnd);
         var list = absences.ToList();
 
         // Since 01.01.2024 the employer pays the first two working days of one continuous

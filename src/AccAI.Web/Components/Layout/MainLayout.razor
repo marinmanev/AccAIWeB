@@ -2,6 +2,8 @@
 @implements IDisposable
 @inject AppSession S
 @inject NavigationManager Nav
+@inject AccAI.Web.Regulatory.RegulatoryAccess RegulatoryAccess
+@inject AccAI.Data.Regulatory.RegulatoryCenterService RegulatoryCenter
 
 @if (!_ready)
 {
@@ -32,6 +34,10 @@ else
             <nav class="topnav">
                 <NavLink href="/archive">Архив</NavLink>
                 @if (S.IsAdmin) { <NavLink href="/office">Офис и потребители</NavLink> }
+                @if (_regulatoryAdmin)
+                {
+                    <NavLink href="/admin/regulatory-center" title="Regulatory Intelligence Center">Нормативни промени@(_regulatoryUnread > 0 ? $" ({_regulatoryUnread})" : "")</NavLink>
+                }
                 <NavLink href="/about">За програмата</NavLink>
             </nav>
             <div class="user">
@@ -92,6 +98,8 @@ else
 @code {
     private bool _ready;
     private CompanyDialog.Mode? _companyDialog;
+    private bool _regulatoryAdmin;
+    private int _regulatoryUnread;
 
     // Office, archive and about pages work without a company (e.g. importing the first one).
     private bool IsOfficePage
@@ -99,7 +107,7 @@ else
         get
         {
             var path = "/" + Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0];
-            return path is "/office" or "/archive" or "/about";
+            return path is "/office" or "/archive" or "/about" or "/admin/regulatory-center";
         }
     }
 
@@ -114,6 +122,9 @@ else
             return;
         }
         _ready = true;
+        // Regulatory administrators see unread notices of normative changes at their next sign-in.
+        _regulatoryAdmin = RegulatoryAccess.IsAdministrator(S.User?.UserName);
+        if (_regulatoryAdmin) _regulatoryUnread = await RegulatoryCenter.UnreadNotificationsAsync();
     }
 
     private void Refresh() => InvokeAsync(StateHasChanged);
