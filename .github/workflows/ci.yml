@@ -22,17 +22,25 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - name: .NET SDK
+        run: |
+          dotnet --info
+          dotnet --list-sdks
       - run: dotnet restore
       - run: dotnet build --no-restore -c Release
+      - name: Independent validators of the original КИД-2025 and НКПД-2011 files
+        run: dotnet test --no-build -c Release --filter "FullyQualifiedName~OriginalDocumentComparisonTests"
       - name: Tests on SQLite
         run: dotnet test --no-build -c Release
       - name: Tests on PostgreSQL
         run: dotnet test --no-build -c Release
         env:
           ACCAI_TEST_POSTGRES: Host=localhost;Username=accai;Password=accai
-      - name: PostgreSQL migrations match the model
+      - name: SQLite and PostgreSQL migrations match the model
         run: |
-          dotnet tool install -g dotnet-ef --version 8.0.11
+          # dotnet-ef 8.0.11 from the repository's tool manifest (.config/dotnet-tools.json), same version as EF Core.
+          dotnet tool restore
+          dotnet ef --version
           dotnet ef migrations has-pending-model-changes -p src/AccAI.Data.Postgres -s src/AccAI.Data.Postgres
           dotnet ef migrations has-pending-model-changes -p src/AccAI.Data -s src/AccAI.Data
 

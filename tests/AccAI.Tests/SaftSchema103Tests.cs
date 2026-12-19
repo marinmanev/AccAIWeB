@@ -39,7 +39,7 @@ public class SaftSchema103Tests
         return errors;
     }
 
-    private static XElement E(string name, params object[] content) => new(N + name, content);
+    private static XElement E(string name, params object?[] content) => new(N + name, content);
 
     /// <summary>One fixed asset in the "Assets" master file, with depreciation details unless a replacement is given.</summary>
     private static XElement Asset(bool startUpDate = true, object? valuation = null, string category = "4", string months = "12")
@@ -345,7 +345,7 @@ public class SaftOwnershipRulesTests
         var c = Firm(3);
         c.SaftUltimateOwnerNameBg = "Холдинг АД";
         c.SaftUltimateOwnerUic = "831641791";
-        c.Manager = null;
+        c.Manager = null!; // a company record without a manager, as stored by older versions
         Assert.Empty(SaftExporter.MissingCompanyData(c));
     }
 
