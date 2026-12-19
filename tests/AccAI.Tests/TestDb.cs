@@ -60,7 +60,7 @@ public sealed class TestDb : IAsyncDisposable
             VatNumber = vatRegistered ? "BG121684727" : null,
             // КИД-2025 69.20; row 70 of the ЗБДОО appendices is filled in automatically as the only row for it.
             ActivityCode = Nomenclatures.PayrollFixtures.Activity,
-        }, 2026);
+        }, 2026, new DateOnly(2026, 9, 30));
         return t;
     }
 

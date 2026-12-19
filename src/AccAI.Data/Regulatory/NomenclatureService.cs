@@ -61,24 +61,36 @@ public sealed class NomenclatureService(AccAIDbContext db, TimeProvider? clock =
         if (string.IsNullOrWhiteSpace(approver)) throw new InvalidOperationException("Посочете кой одобрява справочника.");
         if (!confirmedOriginalHash)
             throw new InvalidOperationException("Потвърдете, че SHA-256 на оригиналния файл съвпада с файла от официалния източник.");
-        var d = await db.NomenclatureDatasets.SingleAsync(x => x.Id == id, ct);
+        var d = await db.NomenclatureDatasets.AsNoTracking().SingleAsync(x => x.Id == id, ct);
         if (d.Status == NomenclatureDatasetStatus.Active) return;
-        d.Status = NomenclatureDatasetStatus.Active;
-        d.ApprovedBy = approver.Trim();
-        d.ApprovedAt = _clock.GetUtcNow().UtcDateTime;
-        d.StatusReason = null;
-        await RegulatoryJournal.AddAsync(db, d.ApprovedBy, "NomenclatureDatasetApproved", nameof(NomenclatureDataset), d.DatasetSha256,
-            new { d.Kind, d.Version, d.OriginalSha256 }, ct);
+        // The file the approver confirms must still be the file shipped with this release: a record whose hash no longer
+        // matches any shipped dataset (changed or removed file) cannot be activated.
+        if (NomenclatureCatalog.Manifests.All(m => m.DatasetSha256 != d.DatasetSha256))
+            throw new InvalidOperationException($"Справочникът {d.Kind} ({d.Version}) с SHA-256 {d.DatasetSha256} не е сред файловете на тази версия на AccAI и не може да бъде одобрен.");
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var by = approver.Trim();
+        // One conditional UPDATE: of two approvals running at the same time (two offices, two browser tabs) only one changes
+        // the row, and only that one writes the journal entry.
+        var changed = await db.NomenclatureDatasets.Where(x => x.Id == id && x.Status != NomenclatureDatasetStatus.Active)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, NomenclatureDatasetStatus.Active).SetProperty(x => x.ApprovedBy, by)
+                .SetProperty(x => x.ApprovedAt, now).SetProperty(x => x.StatusReason, (string?)null), ct);
+        if (changed == 0) return;
+        await RegulatoryJournal.AddAsync(db, by, "NomenclatureDatasetApproved", nameof(NomenclatureDataset), d.DatasetSha256,
+            new { d.Kind, d.Version, d.OriginalSha256, PreviousStatus = d.Status.ToString() }, ct);
         await db.SaveChangesAsync(ct);
     }
 
     public async Task RejectAsync(int id, string actor, string reason, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("Посочете причината.");
-        var d = await db.NomenclatureDatasets.SingleAsync(x => x.Id == id, ct);
-        d.Status = NomenclatureDatasetStatus.Rejected;
-        d.StatusReason = reason.Trim();
-        await RegulatoryJournal.AddAsync(db, actor, "NomenclatureDatasetRejected", nameof(NomenclatureDataset), d.DatasetSha256, new { d.Kind, d.Version, reason }, ct);
+        if (string.IsNullOrWhiteSpace(actor)) throw new InvalidOperationException("Посочете кой отхвърля справочника.");
+        var d = await db.NomenclatureDatasets.AsNoTracking().SingleAsync(x => x.Id == id, ct);
+        var why = reason.Trim();
+        var changed = await db.NomenclatureDatasets.Where(x => x.Id == id && x.Status != NomenclatureDatasetStatus.Rejected)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, NomenclatureDatasetStatus.Rejected).SetProperty(x => x.StatusReason, why), ct);
+        if (changed == 0) return;
+        await RegulatoryJournal.AddAsync(db, actor.Trim(), "NomenclatureDatasetRejected", nameof(NomenclatureDataset), d.DatasetSha256,
+            new { d.Kind, d.Version, reason = why, PreviousStatus = d.Status.ToString() }, ct);
         await db.SaveChangesAsync(ct);
     }
 
@@ -98,10 +110,13 @@ public sealed class NomenclatureService(AccAIDbContext db, TimeProvider? clock =
             if (row is not { Status: NomenclatureDatasetStatus.Active })
                 errors.Add($"Справочникът „{what}“ ({m.Version}) не е одобрен в тази инсталация (Regulatory Intelligence Center → Номенклатури).");
         }
-        Need(NomenclatureCatalog.KidFor(date)?.Manifest, "КИД-2025");
-        Need(NomenclatureCatalog.NkpdFor(date)?.Manifest, "НКПД-2011");
-        Need(NomenclatureCatalog.SocialSecurityActs.LastOrDefault(a => a.Manifest.Covers(date))?.Manifest,
-            "Закон за бюджета на ДОО (минимални осигурителни доходи и ТЗПБ)");
+        void NeedFor(Func<DatasetManifest?> find, string what)
+        {
+            try { Need(find(), what); } catch (RegulatoryDataMissingException ex) { errors.Add(ex.Message); }
+        }
+        NeedFor(() => NomenclatureCatalog.KidFor(date)?.Manifest, "КИД-2025");
+        NeedFor(() => NomenclatureCatalog.NkpdFor(date)?.Manifest, "НКПД-2011");
+        NeedFor(() => NomenclatureCatalog.SocialSecurityActFor(date)?.Manifest, "Закон за бюджета на ДОО (минимални осигурителни доходи и ТЗПБ)");
         return errors;
     }
 

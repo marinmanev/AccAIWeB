@@ -40,14 +40,15 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
     public Task<List<Employee>> EmployeesAsync(int companyId) =>
         db.Set<Employee>().Where(e => e.CompanyId == companyId).OrderBy(e => e.LastName).ThenBy(e => e.FirstName).ToListAsync();
 
-    public async Task<Employee> SaveEmployeeAsync(Employee e)
+    /// <param name="asOf">The date the card's codes are checked for (today by default; tests pass a fixed date).</param>
+    public async Task<Employee> SaveEmployeeAsync(Employee e, DateOnly? asOf = null)
     {
         var errors = new List<string>();
         if (string.IsNullOrWhiteSpace(e.FirstName) || string.IsNullOrWhiteSpace(e.LastName)) errors.Add("Въведете име и фамилия.");
         if (!BulgarianIds.IsValidEgn(e.Egn)) errors.Add("Невалидно ЕГН.");
         if (e.BaseSalary <= 0) errors.Add("Въведете основна заплата.");
         if (e.HoursPerDay is < 1 or > 8) errors.Add("Работното време е от 1 до 8 часа на ден.");
-        var today = DateOnly.FromDateTime(DateTime.Today);
+        var today = asOf ?? DateOnly.FromDateTime(DateTime.Today);
         errors.AddRange(MinimumWageErrors(e, e.StartDate, today));
         var previous = e.Id == 0 ? null : await db.Set<Employee>().AsNoTracking().SingleOrDefaultAsync(x => x.Id == e.Id);
         e.NkpdCode = new string((e.NkpdCode ?? "").Where(c => !char.IsWhiteSpace(c)).ToArray());
@@ -69,18 +70,17 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         e.MinimumInsurableIncomeLaw = T(e.MinimumInsurableIncomeLaw);
         e.MinimumInsurableIncomeAppendix = T(e.MinimumInsurableIncomeAppendix);
         e.MinimumInsurableIncomeActivityCode = T(e.MinimumInsurableIncomeActivityCode) is { } mk ? CompanyService.NormalizeActivity(mk) : null;
-        if (e.MinimumInsurableIncomeOverride is { } mod)
+        if (e.MinimumInsurableIncomeOverride is not null && manualChanged)
         {
-            if (mod <= 0) errors.Add("Минималният осигурителен доход трябва да е положителен.");
-            if (e.MinimumInsurableIncomeLaw is null) errors.Add("Ръчен МОД: посочете закона (напр. ЗБДОО за годината, брой на ДВ).");
-            if (e.MinimumInsurableIncomeAppendix is null) errors.Add("Ръчен МОД: посочете приложението.");
-            if (e.MinimumInsurableIncomeRow is not > 0) errors.Add("Ръчен МОД: посочете номера на реда в приложението.");
-            if (e.MinimumInsurableIncomeGroup is not (>= 1 and <= 9)) errors.Add("Ръчен МОД: квалификационната група е от 1 до 9.");
-            if (e.MinimumInsurableIncomeActivityCode is null) errors.Add("Ръчен МОД: посочете кода по КИД на реда.");
-            else if (PayrollNormative.CheckActivity(e.MinimumInsurableIncomeActivityCode, NomenclatureCheckDate(e, today)).Error is { } kidError)
-                errors.Add("Ръчен МОД: " + kidError);
+            // A typed МОД is accepted only as an exact transcription of the official cell for the period (row, КИД, group,
+            // amount); it is recorded for the audit trail but the calculation always reads the table.
+            var checkDate = NomenclatureCheckDate(e, today);
+            var companyActivity = await db.Companies.Where(c => c.Id == e.CompanyId).Select(c => c.ActivityCode).SingleOrDefaultAsync();
+            int? group = null;
+            try { group = PayrollNormative.CheckOccupation(e.NkpdCode, checkDate).Group; } catch (RegulatoryDataMissingException) { }
+            errors.AddRange(ManualMinimumIncome.Validate(e, companyActivity, group, checkDate));
         }
-        else
+        else if (e.MinimumInsurableIncomeOverride is null)
         {
             e.MinimumInsurableIncomeLaw = e.MinimumInsurableIncomeAppendix = e.MinimumInsurableIncomeActivityCode = null;
             e.MinimumInsurableIncomeRow = e.MinimumInsurableIncomeGroup = null;
@@ -116,6 +116,12 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
                 {
                     e.MinimumInsurableIncomeOverride, e.MinimumInsurableIncomeLaw, e.MinimumInsurableIncomeAppendix, e.MinimumInsurableIncomeRow,
                     e.MinimumInsurableIncomeActivityCode, e.MinimumInsurableIncomeGroup, e.MinimumInsurableIncomeSource,
+                    Previous = previous is null ? null : new
+                    {
+                        previous.MinimumInsurableIncomeOverride, previous.MinimumInsurableIncomeLaw, previous.MinimumInsurableIncomeAppendix,
+                        previous.MinimumInsurableIncomeRow, previous.MinimumInsurableIncomeActivityCode, previous.MinimumInsurableIncomeGroup,
+                    },
+                    CheckedFor = today,
                 }),
             });
             await db.SaveChangesAsync();
@@ -333,6 +339,7 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
             db.Add(run);
         }
         run.RegulatoryBasis = resolved!.ToBasisJson(year, month, NormativeBasisJson(bases.Values));
+        var undecided = new List<string>();
         db.RemoveRange(run.Payslips);
         run.Payslips.Clear();
 
@@ -343,11 +350,37 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
             var leaveBases = BuildPaidLeaveDailyBases(e, employeeAbsences, history, start, end);
             var sickBases = BuildSickLeaveDailyBases(e, employeeAbsences, bonus, year, month);
             var slip = PayrollCalculator.Calculate(e, company, year, month, employeeAbsences, bonus, leaveBases, sickBases, resolved!.Rates, bases[e.Id]);
+            if (UnresolvedFloor(e, slip, bases[e.Id], wage!) is { } unresolved) undecided.Add(unresolved);
             slip.Employee = e;
             run.Payslips.Add(slip);
         }
+        if (undecided.Count > 0) throw new ValidationFailedException(undecided);
         await db.SaveChangesAsync();
         return run;
+    }
+
+    /// <summary>
+    /// The two floors of the insurable income that the primary sources leave open (docs/PAYROLL_NORMATIVE_AUDIT_2026.md):
+    /// the minimum wage as floor when the appendix sets no МОД, prorated or not for part-time work and incomplete months,
+    /// and the floor of a budget enterprise (none, or the minimum wage). The payroll stops only when the open question
+    /// changes the result, i.e. when the gross pay is below the full minimum wage; otherwise both readings give the gross.
+    /// </summary>
+    internal static string? UnresolvedFloor(Employee e, Payslip slip, PayrollNormativeBasis basis, MinimumWage wage)
+    {
+        if (slip.Gross >= wage.Monthly) return null;
+        var prorated = e.HoursPerDay < 8 || slip.DaysWorked + slip.PaidLeaveDays + slip.SickDaysEmployer < slip.WorkingDays;
+        return basis.MinimumIncomeRule switch
+        {
+            MinimumIncomeRule.MinimumWageNoMod when prorated =>
+                $"{e.FullName}: приложението към ЗБДОО не определя МОД за дейността и групата, затова долната граница е МРЗ {wage.Monthly:0.00} € " +
+                "(чл. 6, ал. 3 КСО). При непълно работно време или непълен месец законът не казва дали МРЗ се пропорционира, а брутното " +
+                $"възнаграждение {slip.Gross:0.00} € е под МРЗ. Изчислението е спряно до правно потвърждение.",
+            MinimumIncomeRule.BudgetEnterprise =>
+                $"{e.FullName}: бюджетно предприятие, брутното възнаграждение {slip.Gross:0.00} € е под МРЗ {wage.Monthly:0.00} €. " +
+                "Не е установено дали МРЗ е долна граница на осигурителния доход (чл. 6, ал. 3 КСО и бележка 4 към приложение № 1/1А на ЗБДОО). " +
+                "Изчислението е спряно до правно потвърждение.",
+            _ => null,
+        };
     }
 
     /// <summary>The nomenclatures, tables and rows used for each employee, as stored with the payroll run.</summary>
@@ -704,9 +737,12 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         // were introduced must be recalculated.
         var (activity, activityError) = PayrollNormative.CheckActivity(company.ActivityCode, monthEnd);
         if (activityError is not null) errors.Add(activityError);
+        var budget = company.MinimumIncomeRegimeOn(monthEnd) == MinimumIncomeRegime.BudgetEnterprise;
+        // Наредба № Н-13, приложение № 1, т. 12.3: budget enterprises that do not apply the МОД write code 99.
+        var mainActivityRow = budget ? "99" : company.MainActivityNumber;
         var modTable = NomenclatureCatalog.MinimumIncomeTableFor(monthEnd);
         if (modTable is null) errors.Add(NomenclatureCatalog.Missing("Приложение № 1 към ЗБДОО", monthEnd).Message);
-        else if (activity is not null)
+        else if (activity is not null && !budget)
         {
             var rows = modTable.RowsForActivity(activity.Code, int.TryParse(company.MainActivityNumber, out var dr) ? dr : null);
             if (!int.TryParse(company.MainActivityNumber, out var declared) || rows.All(r => r.Row != declared))
@@ -719,7 +755,11 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
                 errors.Add($"{p.Employee!.FullName}: фишът е изчислен без проверени номенклатури; преизчислете заплатите за месеца.");
             else if (activity is not null && p.ActivityCode != activity.Code)
                 errors.Add($"{p.Employee!.FullName}: фишът е изчислен с КИД {p.ActivityCode}, а фирмата вече е с КИД {activity.Code}; преизчислете заплатите.");
+            else if (p.MinimumInsurableIncomeRow is { } row && row.ToString() != company.MainActivityNumber.Trim())
+                errors.Add($"{p.Employee!.FullName}: фишът е изчислен по ред {row} от приложението, а поредният номер на основната дейност на фирмата вече е „{company.MainActivityNumber}“; преизчислете заплатите.");
         }
+        // The nomenclatures and tables of the month must still be loaded and approved when the file is written.
+        errors.AddRange(await new AccAI.Data.Regulatory.NomenclatureService(db).PayrollBlockersAsync(monthEnd));
         if (errors.Count > 0) throw new ValidationFailedException(errors);
 
         PayrollRates rates;
@@ -742,7 +782,7 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
                 DaysWithoutContributions: unpaid.NotCounted, DaysUnpaidLeaveCounted: unpaid.Counted, DaysSickEmployer: p.SickDaysEmployer,
                 StatutoryHours: 8, DailyHours: e.HoursPerDay,
                 HoursWorked: (p.DaysWorked + p.PaidLeaveDays) * e.HoursPerDay, OvertimeHours: 0,
-                QualificationGroup: p.QualificationGroup!.Value, NomenclatureCatalog.KidD1Code(p.ActivityCode!), company.MainActivityNumber,
+                QualificationGroup: p.QualificationGroup!.Value, NomenclatureCatalog.KidD1Code(p.ActivityCode!), mainActivityRow,
                 p.InsurableIncome,
                 ErDooPercent: (old ? rates.ErPensionOld : rates.ErPension) + rates.ErSickness + rates.ErUnemployment,
                 EeDooPercent: (old ? rates.EePensionOld : rates.EePension) + rates.EeSickness + rates.EeUnemployment,
@@ -750,7 +790,8 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
                 ErUpfPercent: old ? 0 : rates.ErUpf, EeUpfPercent: old ? 0 : rates.EeUpf,
                 p.Gross, rates.ErGuarantee, p.TaxableIncome, p.IncomeTax, p.Net);
         });
-        return NapPayrollFiles.D1(records);
+        try { return NapPayrollFiles.D1(records.ToList()); }
+        catch (InvalidDataException ex) { throw new ValidationFailedException(new[] { ex.Message }); }
     }
 
     /// <summary>The Д6 file (NRA62007.TXT): one block for contributions (вид плащане 5) and one for the tax (8).</summary>

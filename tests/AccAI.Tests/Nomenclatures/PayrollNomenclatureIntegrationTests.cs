@@ -167,15 +167,24 @@ public class PayrollNomenclatureIntegrationTests
         var company = PayrollFixtures.Company();
         Assert.Throws<RegulatoryDataMissingException>(() => PayrollCalculator.Calculate(PayrollFixtures.Employee(nkpd: "24119999"), company, Year, Month, []));
         Assert.Throws<RegulatoryDataMissingException>(() => PayrollCalculator.Calculate(PayrollFixtures.Employee(nkpd: ""), company, Year, Month, []));
-        // Religious organisation (94.91, row 86): only group 2 has an amount; a group 1 manager has no row value.
+        // A row that does not cover the activity is still refused.
+        var wrongRow = PayrollFixtures.Company("6920", "1");
+        var ex = Assert.Throws<RegulatoryDataMissingException>(() => PayrollCalculator.Calculate(PayrollFixtures.Employee(), wrongRow, Year, Month, []));
+        Assert.Contains("не е ред за КИД 69.20", ex.Message);
+        // Changed with the 2026 normative audit: religious organisation (94.91, row 86) has an amount only for group 2; for
+        // a group 1 manager the appendix determines no МОД, so КСО, чл. 6, ал. 3 makes the minimum wage the floor.
         var church = PayrollFixtures.Company("9491", "86");
-        var ex = Assert.Throws<RegulatoryDataMissingException>(() => PayrollCalculator.Calculate(PayrollFixtures.Employee(nkpd: "11207023"), church, Year, Month, []));
-        Assert.Contains("няма стойност за квалификационна група 1", ex.Message);
+        var slip = PayrollCalculator.Calculate(PayrollFixtures.Employee(nkpd: "11207023"), church, Year, Month, []);
+        Assert.Equal(620.20m, slip.MinimumInsurableIncome);
+        Assert.Contains("чл. 6, ал. 3 КСО", slip.MinimumInsurableIncomeSource);
     }
 
     [Fact]
-    public async Task Manual_minimum_insurable_income_needs_its_full_basis_and_is_audited()
+    public async Task A_group_without_a_minimum_income_in_the_appendix_is_insured_on_at_least_the_minimum_wage()
     {
+        // Changed with the 2026 normative audit. Row 86 of Appendix 1A (94.91 religious organisations) sets a МОД only for
+        // group 2. A typed МОД used to fill the blank cell; now КСО, чл. 6, ал. 3 applies ("за лицата, за които не е
+        // определен минимален осигурителен доход – минималната месечна работна заплата") and a typed value is refused.
         await using var t = await TestDb.CreateAsync();
         var church = KidNomenclatureTests.Copy(t.Company);
         church.ActivityCode = "9491";
@@ -185,24 +194,28 @@ public class PayrollNomenclatureIntegrationTests
         var e = PayrollFixtures.Employee(t.Company.Id, nkpd: "11207023");
         e.MinimumInsurableIncomeOverride = 936m;
         e.MinimumInsurableIncomeSource = "само бележка";
-        var ex = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.SaveEmployeeAsync(e));
-        Assert.Contains(ex.Errors, m => m.Contains("закона"));
+        var ex = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.SaveEmployeeAsync(e, MonthEnd));
+        Assert.Contains(ex.Errors, m => m.Contains("закон"));
         Assert.Contains(ex.Errors, m => m.Contains("реда"));
 
-        e.MinimumInsurableIncomeLaw = "ЗБДОО 2026 (ДВ, бр. 68 от 28.07.2026)";
+        e.MinimumInsurableIncomeLaw = "Закон за бюджета на държавното обществено осигуряване за 2026 г.";
         e.MinimumInsurableIncomeAppendix = "Приложение № 1А";
         e.MinimumInsurableIncomeRow = 86;
         e.MinimumInsurableIncomeActivityCode = "94.91";
         e.MinimumInsurableIncomeGroup = 1;
-        await svc.SaveEmployeeAsync(e);
-        Assert.Contains(await t.Db.AuditLog.ToListAsync(), a => a.Action == "ManualMinimumInsurableIncomeSet" && a.EntityId == e.Id.ToString());
+        ex = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.SaveEmployeeAsync(e, MonthEnd));
+        Assert.Contains(ex.Errors, m => m.Contains("няма стойност за група 1") && m.Contains("не попълва празна клетка"));
 
+        e.MinimumInsurableIncomeOverride = null;
+        await svc.SaveEmployeeAsync(e, MonthEnd);
         var run = await svc.CalculateAsync(t.Company.Id, Year, Month);
         var p = run.Payslips.Single();
-        Assert.True(p.MinimumInsurableIncomeManual);
-        Assert.Equal(936m, p.MinimumInsurableIncome);
-        Assert.StartsWith("РЪЧНО ВЪВЕДЕН", p.MinimumInsurableIncomeSource);
-        Assert.Contains(PayrollService.BasisWarnings(run), w => w.Contains("ръчно въведен"));
+        Assert.False(p.MinimumInsurableIncomeManual);
+        Assert.Equal(620.20m, p.MinimumInsurableIncome); // МРЗ 2026
+        Assert.Equal(86, p.MinimumInsurableIncomeRow);
+        Assert.Contains("чл. 6, ал. 3 КСО", p.MinimumInsurableIncomeSource);
+        Assert.Contains(PayrollService.BasisWarnings(run), w => w.Contains("не определя МОД за група 1"));
+        Assert.Equal(2000m, p.InsurableIncome);
     }
 
     [Fact]

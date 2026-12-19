@@ -198,6 +198,24 @@ namespace AccAI.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("MinimumIncomeRegime")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("MinimumIncomeRegimeEvidence")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly?>("MinimumIncomeRegimeFrom")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("MinimumIncomeRegimeSetAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MinimumIncomeRegimeSetBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly?>("MinimumIncomeRegimeTo")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("TEXT");

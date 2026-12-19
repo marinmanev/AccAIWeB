@@ -28,14 +28,31 @@ public static class NomenclatureCatalog
     public static IReadOnlyList<Classification> NkpdVersions => Data.Value.Nkpd;
     public static IReadOnlyList<SocialSecurityAct> SocialSecurityActs => Data.Value.Acts;
 
-    public static Classification? KidFor(DateOnly date) => KidVersions.LastOrDefault(k => k.Manifest.Covers(date));
-    public static Classification? NkpdFor(DateOnly date) => NkpdVersions.LastOrDefault(k => k.Manifest.Covers(date));
+    public static Classification? KidFor(DateOnly date) => Only(KidVersions, k => k.Manifest.Covers(date), "КИД", date);
+    public static Classification? NkpdFor(DateOnly date) => Only(NkpdVersions, k => k.Manifest.Covers(date), "НКПД", date);
+
+    /// <summary>The State Social Security Budget Act whose period covers the date, or null. Never the latest act for a later date.</summary>
+    public static SocialSecurityAct? SocialSecurityActFor(DateOnly date) => Only(SocialSecurityActs, a => a.Manifest.Covers(date), "ЗБДОО", date);
+
+    /// <summary>
+    /// The one version whose period covers the date. No version → null (the caller stops the calculation). Two versions
+    /// covering the same date are a defect of the shipped data: AccAI refuses to choose one rather than taking the
+    /// last, so a later file can never silently replace an earlier one for a date both claim.
+    /// </summary>
+    public static T? Only<T>(IEnumerable<T> versions, Func<T, bool> covers, string what, DateOnly date) where T : class
+    {
+        var hits = versions.Where(covers).Take(2).ToList();
+        if (hits.Count > 1)
+            throw new RegulatoryDataMissingException($"Два или повече справочника „{what}“ са в сила към {date:dd.MM.yyyy} г. Изчислението е спряно, " +
+                                                     "докато не остане само една версия за периода.");
+        return hits.FirstOrDefault();
+    }
 
     public static IEnumerable<MinimumIncomeTable> MinimumIncomeTables => SocialSecurityActs.SelectMany(a => a.MinimumIncome);
     public static IEnumerable<AccidentRateTable> AccidentRateTables => SocialSecurityActs.SelectMany(a => a.AccidentRates);
 
-    public static MinimumIncomeTable? MinimumIncomeTableFor(DateOnly date) => MinimumIncomeTables.LastOrDefault(t => t.Info.Covers(date));
-    public static AccidentRateTable? AccidentRateTableFor(DateOnly date) => AccidentRateTables.LastOrDefault(t => t.Info.Covers(date));
+    public static MinimumIncomeTable? MinimumIncomeTableFor(DateOnly date) => Only(MinimumIncomeTables, t => t.Info.Covers(date), "МОД", date);
+    public static AccidentRateTable? AccidentRateTableFor(DateOnly date) => Only(AccidentRateTables, t => t.Info.Covers(date), "ТЗПБ", date);
 
     /// <summary>КИД code in the form of the classification ("62.01") from the form kept for Декларация образец 1 ("6201").</summary>
     public static string KidClassCode(string? activityCode)

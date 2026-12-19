@@ -229,19 +229,23 @@ public class PayrollRegulatoryTests
     }
 
     [Fact]
-    public void Manual_minimum_insurable_income_below_the_minimum_wage_is_refused()
+    public void Manual_minimum_insurable_income_does_not_replace_a_missing_table()
     {
-        // 2027 has no imported МОД table; a complete manual entry is still checked against the 2027 minimum wage (660).
-        var e = Emp(2000m, start: new DateOnly(2027, 1, 1));
-        e.MinimumInsurableIncomeOverride = 600m;
-        e.MinimumInsurableIncomeLaw = "ЗБДОО 2027";
-        e.MinimumInsurableIncomeAppendix = "Приложение № 1";
-        e.MinimumInsurableIncomeRow = 70;
-        e.MinimumInsurableIncomeActivityCode = "69.20";
-        e.MinimumInsurableIncomeGroup = 2;
-        var (basis, errors) = PayrollNormative.TryResolve(Company(), e, new DateOnly(2027, 1, 31));
-        Assert.Null(basis);
-        var ex = new { Message = string.Join("\n", errors) };
-        Assert.Contains("под минималната работна заплата", ex.Message);
+        // Changed with the 2026 normative audit: 2027 has no published МОД table; a complete manual entry used to be
+        // accepted if it was not below the 2027 minimum wage. КСО, чл. 6, ал. 2, т. 3 leaves the МОД to the budget act
+        // alone, so no typed value replaces the missing table, whatever its amount.
+        foreach (var amount in new[] { 600m, 660m, 1000m })
+        {
+            var e = Emp(2000m, start: new DateOnly(2027, 1, 1));
+            e.MinimumInsurableIncomeOverride = amount;
+            e.MinimumInsurableIncomeLaw = "ЗБДОО 2027";
+            e.MinimumInsurableIncomeAppendix = "Приложение № 1";
+            e.MinimumInsurableIncomeRow = 70;
+            e.MinimumInsurableIncomeActivityCode = "69.20";
+            e.MinimumInsurableIncomeGroup = 2;
+            var (basis, errors) = PayrollNormative.TryResolve(Company(), e, new DateOnly(2027, 1, 31));
+            Assert.Null(basis);
+            Assert.Contains(errors, m => m.Contains("няма обнародвана и импортирана таблица") && m.Contains("не замества липсващ справочник"));
+        }
     }
 }

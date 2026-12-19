@@ -94,11 +94,14 @@ public class TzpbNomenclatureTests
         Assert.Contains(errors, e => e.Contains("ТЗПБ") && e.Contains("01.2027"));
     }
 
+    // Changed with the 2026 normative audit: КСО, чл. 6, ал. 1, т. 7 and ЗБДОО 2026, чл. 14 set the rate by main economic
+    // activity only, so a rate of another division (or no division) is refused even with a reason and a basis.
     [Theory]
     [InlineData(0.6)]   // inside the old 0.4–1.1 range but not an official rate
     [InlineData(1.2)]
     [InlineData(0.0)]
-    public void A_manual_rate_that_is_not_an_official_rate_is_refused(double rate)
+    [InlineData(0.7)]   // an official rate of the same period, but of another division
+    public void A_manual_rate_that_is_not_the_rate_of_the_company_division_is_refused(double rate)
     {
         var company = PayrollFixtures.Company();
         company.AccidentRateIsManual = true;
@@ -107,25 +110,39 @@ public class TzpbNomenclatureTests
         company.AccidentRateManualBasis = "ЗБДОО 2026, чл. 14, т. 2, Приложение № 2А";
         var (basis, errors) = PayrollNormative.TryResolve(company, PayrollFixtures.Employee(), new DateOnly(2026, 9, 30));
         Assert.Null(basis);
-        Assert.Contains(errors, e => e.Contains("не е ставка"));
+        Assert.Contains(errors, e => e.Contains("раздел 69") && e.Contains("чл. 6, ал. 1, т. 7 КСО") && e.Contains("се различава"));
     }
 
     [Fact]
-    public void A_manual_rate_without_reason_is_refused_and_with_reason_is_used_with_a_warning()
+    public void A_manual_confirmation_equal_to_the_official_rate_is_used_as_the_official_rate_with_a_warning()
+    {
+        var company = PayrollFixtures.Company();
+        company.AccidentRateIsManual = true;
+        company.AccidentRate = 0.4m;
+        company.AccidentRateManualReason = "Потвърждение";
+        company.AccidentRateManualBasis = "ЗБДОО 2026, чл. 14, т. 2, Приложение № 2А, КИД 69";
+        var basis = PayrollNormative.Resolve(company, PayrollFixtures.Employee(), new DateOnly(2026, 9, 30));
+        Assert.Equal(0.4m, basis.AccidentRate);
+        Assert.False(basis.AccidentRateManual);
+        Assert.Contains("Приложение № 2А", basis.AccidentRateSource);
+        Assert.Contains(basis.Warnings, w => w.Contains("съвпада с официалната ставка") && w.Contains("раздел 69"));
+    }
+
+    [Fact]
+    public void A_manual_rate_of_another_division_is_refused_even_with_reason_and_basis()
     {
         var company = PayrollFixtures.Company();
         company.AccidentRateIsManual = true;
         company.AccidentRate = 0.7m;
         var (none, errors) = PayrollNormative.TryResolve(company, PayrollFixtures.Employee(), new DateOnly(2026, 9, 30));
         Assert.Null(none);
-        Assert.Contains(errors, e => e.Contains("без основание"));
+        Assert.Contains(errors, e => e.Contains("Ръчната ставка за ТЗПБ"));
 
         company.AccidentRateManualReason = "Основната дейност е определена по броя заети към 31.12.";
         company.AccidentRateManualBasis = "ЗБДОО 2026, чл. 14, т. 2, Приложение № 2А, КИД 71";
-        var basis = PayrollNormative.Resolve(company, PayrollFixtures.Employee(), new DateOnly(2026, 9, 30));
-        Assert.Equal(0.7m, basis.AccidentRate);
-        Assert.True(basis.AccidentRateManual);
-        Assert.Contains(basis.Warnings, w => w.Contains("въведена ръчно") && w.Contains("раздел 69"));
+        (none, errors) = PayrollNormative.TryResolve(company, PayrollFixtures.Employee(), new DateOnly(2026, 9, 30));
+        Assert.Null(none);
+        Assert.Contains(errors, e => e.Contains("променете КИД на фирмата"));
     }
 
     private static decimal Rate(DateOnly date, string kid)
