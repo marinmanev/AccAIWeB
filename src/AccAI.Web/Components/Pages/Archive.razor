@@ -35,7 +35,7 @@
         @if (_retention.Count > 0)
         {
             <div class="table-wrap">
-                <table class="grid">
+                <table class="grid cards-sm">
                     <thead><tr><th>Категория</th><th class="num">Година</th><th>Начало</th><th class="num">Години</th><th>Основание</th><th>Преглед от</th><th>Статус</th><th>Задържане</th><th></th></tr></thead>
                     <tbody>
                         @foreach (var r in _retention)
@@ -91,7 +91,7 @@
         <h2 style="margin-top:0">Качване на фирма</h2>
         <p>Изберете файл .accai, записан от настолната програма или от уеб версията.</p>
         <label class="button">Избери файл .accai
-            <InputFile accept=".accai" OnChange="UploadAsync" style="display:none" />
+            <InputFile accept=".accai,application/octet-stream" OnChange="UploadAsync" class="file-input" />
         </label>
         @if (_upload != null)
         {
@@ -119,14 +119,14 @@
             {
                 <ArchiveReportView Sha256="@_deleteReport.Sha256" Bytes="@_deleteReport.Bytes" Companies="@(new[] { _deleteReport })" />
                 <label class="button">2. Качи запазеното копие
-                    <InputFile accept=".accai" OnChange="UploadDeleteArchiveAsync" style="display:none" />
+                    <InputFile accept=".accai,application/octet-stream" OnChange="UploadDeleteArchiveAsync" class="file-input" />
                 </label>
             }
             @if (_deleteUploaded != null)
             {
                 <p class="notice">Каченият файл е същото копие (SHA-256 съвпада).</p>
                 <label class="check"><input type="checkbox" @bind="_deleteStored" /> Потвърждавам, че копието е съхранено и ще бъде пазено поне до посочените срокове.</label>
-                <label>За потвърждение напишете ЕИК на фирмата<input @bind="_confirmEik" @bind:event="oninput" /></label>
+                <label>За потвърждение напишете ЕИК на фирмата<input @bind="_confirmEik" @bind:event="oninput" inputmode="numeric" autocomplete="off" /></label>
                 <button class="danger" disabled="@(Busy || !_deleteStored || _confirmEik.Trim() != S.Company.Eik)" @onclick="DeleteAsync">3. Изтрий фирмата</button>
             }
         </div>

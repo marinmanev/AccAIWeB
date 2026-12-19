@@ -29,17 +29,19 @@
                     <b>Неплатени документи на контрагента</b>
                     <button @onclick="AutoAllocate">Разпредели автоматично</button>
                 </div>
-                <table class="grid">
-                    <thead><tr><th>Номер</th><th>Дата</th><th class="num">Общо</th><th class="num">Остатък</th><th class="num" style="width:160px">Плаща се</th></tr></thead>
-                    <tbody>
-                        @foreach (var r in _open)
-                        {
-                            <tr><td>@r.Item.Number</td><td>@Date(r.Item.IssueDate)</td><td class="num">@Money(r.Item.Total)</td><td class="num">@Money(r.Open)</td>
-                                <td><input type="number" step="0.01" class="right" @bind="r.Allocate" /></td></tr>
-                        }
-                        @if (_open.Count == 0) { <tr><td colspan="5" class="muted">Няма неплатени документи.</td></tr> }
-                    </tbody>
-                </table>
+                <div class="scroll-x">
+                    <table class="grid cards-sm">
+                        <thead><tr><th>Номер</th><th>Дата</th><th class="num">Общо</th><th class="num">Остатък</th><th class="num" style="width:160px">Плаща се</th></tr></thead>
+                        <tbody>
+                            @foreach (var r in _open)
+                            {
+                                <tr><td>@r.Item.Number</td><td>@Date(r.Item.IssueDate)</td><td class="num">@Money(r.Item.Total)</td><td class="num">@Money(r.Open)</td>
+                                    <td><input type="number" step="0.01" class="right" @bind="r.Allocate" /></td></tr>
+                            }
+                            @if (_open.Count == 0) { <tr><td colspan="5" class="muted">Няма неплатени документи.</td></tr> }
+                        </tbody>
+                    </table>
+                </div>
             </fieldset>
             var allocated = _open.Sum(r => r.Allocate);
             <p>Разпределени <b>@Money(allocated)</b> от <b>@Money(_payment.Amount)</b>@if (_payment.Amount > allocated) { <span> · Аванс / неразпределени @Money(_payment.Amount - allocated)</span> }</p>

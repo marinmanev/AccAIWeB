@@ -37,7 +37,7 @@
     </div>
     <p class="muted small" data-testid="payroll-normative">@NormativeText()</p>
     <div class="table-wrap">
-        <table class="grid">
+        <table class="grid cards-sm">
             <thead><tr><th>Служител</th><th class="num">Раб. дни</th><th class="num">Отраб.</th><th class="num">Отпуск</th><th class="num">Болничен</th><th class="num">Основна</th><th class="num">Стаж</th>
                 <th class="num">Отпуск сума</th><th class="num">Болничен (70%)</th><th class="num" style="width:110px">Бонус</th><th class="num">Бруто</th><th class="num">Осиг. доход</th>
                 <th class="num">Осигуровки (лице)</th><th class="num">ДДФЛ</th><th class="num">Нето</th><th class="num">Осигуровки (работодател)</th></tr></thead>
@@ -60,7 +60,7 @@
         <details data-testid="payroll-nomenclature">
             <summary>Използвани КИД, НКПД, МОД и ТЗПБ</summary>
             <div class="table-wrap">
-                <table class="grid">
+                <table class="grid cards-sm">
                     <thead><tr><th>Служител</th><th>КИД</th><th>НКПД</th><th class="num">Група</th><th class="num">МОД (8 ч.)</th><th class="num">ТЗПБ %</th><th>Източник</th></tr></thead>
                     <tbody>
                         @foreach (var x in _run.Payslips.OrderBy(p => p.Employee?.LastName))
@@ -85,7 +85,7 @@
             </div>
             @foreach (var w in pre.Warnings) { <p class="alert warn">@w</p> }
             <div class="table-wrap">
-                <table class="grid">
+                <table class="grid cards-sm">
                     <thead><tr><th>Служител</th><th class="num">Раб. дни</th><th class="num">Отраб.</th><th class="num">Отпуск</th><th class="num">Болничен</th><th class="num">Основна</th><th class="num">Стаж</th><th class="num">Отпуск сума</th><th class="num">Бруто (предварително)</th></tr></thead>
                     <tbody>
                         @foreach (var r in pre.Rows)
@@ -112,7 +112,7 @@ else if (_tab == 1)
         </div>
     }
     <div class="table-wrap">
-        <table class="grid">
+        <table class="grid cards-sm">
             <thead><tr><th>Име</th><th>ЕГН</th><th>Длъжност</th><th>НКПД</th><th>От</th><th>До</th><th class="num">Заплата при 8 ч.</th></tr></thead>
             <tbody>
                 @foreach (var e in _employees)
@@ -152,23 +152,27 @@ else if (_tab == 2)
             <button disabled="@(_selectedAbsence == null || Busy)" @onclick="DeleteAbsenceAsync">Изтрий избраното</button>
         </div>
     }
-    <div style="display:grid; grid-template-columns: 2fr 1fr; gap:16px; align-items:start">
-        <table class="grid">
-            <thead><tr><th>Служител</th><th>Вид</th><th>Причина / стаж</th><th>От</th><th>До</th></tr></thead>
-            <tbody>
-                @foreach (var a in _absences)
-                {
-                    <tr class="clickable @(a == _selectedAbsence ? "selected" : "")" @onclick="() => _selectedAbsence = a">
-                        <td>@a.Employee?.FullName</td><td>@AbsenceText(a.Type)</td>
-                        <td>@(a.Type == AbsenceType.SickLeave ? $"{SickLeaveReasonText(a.SickLeaveReason)} · {(a.SicknessInsuranceServiceMonthsAtStart?.ToString() ?? "няма данни")} м." : "—")</td>
-                        <td>@Date(a.From)</td><td>@Date(a.To)</td></tr>
-                }
-            </tbody>
-        </table>
-        <table class="grid">
-            <thead><tr><th>Служител</th><th class="num">Полагаем отпуск</th><th class="num">Използван</th><th class="num">Остатък</th></tr></thead>
-            <tbody>@foreach (var l in _leave) { <tr><td>@l.Employee</td><td class="num">@l.Entitlement</td><td class="num">@l.Used</td><td class="num">@l.Remaining</td></tr> }</tbody>
-        </table>
+    <div class="split two-one">
+        <div class="scroll-x">
+            <table class="grid cards-sm">
+                <thead><tr><th>Служител</th><th>Вид</th><th>Причина / стаж</th><th>От</th><th>До</th></tr></thead>
+                <tbody>
+                    @foreach (var a in _absences)
+                    {
+                        <tr class="clickable @(a == _selectedAbsence ? "selected" : "")" @onclick="() => _selectedAbsence = a">
+                            <td>@a.Employee?.FullName</td><td>@AbsenceText(a.Type)</td>
+                            <td>@(a.Type == AbsenceType.SickLeave ? $"{SickLeaveReasonText(a.SickLeaveReason)} · {(a.SicknessInsuranceServiceMonthsAtStart?.ToString() ?? "няма данни")} м." : "—")</td>
+                            <td>@Date(a.From)</td><td>@Date(a.To)</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div class="scroll-x">
+            <table class="grid cards-sm">
+                <thead><tr><th>Служител</th><th class="num">Полагаем отпуск</th><th class="num">Използван</th><th class="num">Остатък</th></tr></thead>
+                <tbody>@foreach (var l in _leave) { <tr><td>@l.Employee</td><td class="num">@l.Entitlement</td><td class="num">@l.Used</td><td class="num">@l.Remaining</td></tr> }</tbody>
+            </table>
+        </div>
     </div>
 }
 else
@@ -181,13 +185,15 @@ else
     else
     {
         <h2>Декларация обр. 6</h2>
-        <table class="grid" style="max-width:700px">
-            <thead><tr><th>Плащане</th><th class="num">Сума</th></tr></thead>
-            <tbody>@foreach (var r in _d6) { <tr><td>@r.Payment</td><td class="num">@Money(r.Amount)</td></tr> }</tbody>
-        </table>
+        <div class="scroll-x">
+            <table class="grid cards-sm" style="max-width:700px">
+                <thead><tr><th>Плащане</th><th class="num">Сума</th></tr></thead>
+                <tbody>@foreach (var r in _d6) { <tr><td>@r.Payment</td><td class="num">@Money(r.Amount)</td></tr> }</tbody>
+            </table>
+        </div>
         <h2>Декларация обр. 1</h2>
         <div class="table-wrap">
-            <table class="grid">
+            <table class="grid cards-sm">
                 <thead><tr><th>ЕГН</th><th>Име</th><th>НКПД</th><th class="num">Дни осиг.</th><th class="num">Дни нетруд.</th><th class="num">Неплатен</th><th class="num">Часове</th><th class="num">Осиг. доход</th>
                     <th class="num">ДОО</th><th class="num">ЗО</th><th class="num">УПФ</th><th class="num">ТЗПБ</th><th class="num">Бруто</th><th class="num">Облагаем доход</th><th class="num">Данък</th><th class="num">Нето</th></tr></thead>
                 <tbody>
@@ -212,8 +218,8 @@ else
                 <label>Име<input @bind="_employee.FirstName" /></label>
                 <label>Презиме<input @bind="_employee.MiddleName" /></label>
                 <label>Фамилия<input @bind="_employee.LastName" /></label>
-                <label>ЕГН<input @bind="_employee.Egn" maxlength="10" /></label>
-                <label>IBAN<input @bind="_employee.Iban" /></label>
+                <label>ЕГН<input @bind="_employee.Egn" maxlength="10" inputmode="numeric" autocomplete="off" /></label>
+                <label>IBAN<input @bind="_employee.Iban" autocapitalize="characters" autocomplete="off" spellcheck="false" /></label>
                 <label>Трудов договор №<input @bind="_employee.ContractNumber" /></label>
                 <label class="span2">Адрес<input @bind="_employee.Address" /></label>
                 <span></span>

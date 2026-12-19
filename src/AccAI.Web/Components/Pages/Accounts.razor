@@ -14,7 +14,7 @@
 }
 <div class="toolbar"><label class="grow">Търсене<input @bind="_filter" @bind:event="oninput" placeholder="код или име" /></label></div>
 <div class="table-wrap">
-    <table class="grid">
+    <table class="grid cards-sm">
         <thead><tr><th>Код</th><th>Наименование</th><th>Вид</th><th>Записвания</th><th>С контрагент</th></tr></thead>
         <tbody>
             @foreach (var a in Visible)

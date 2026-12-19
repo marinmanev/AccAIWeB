@@ -8,20 +8,20 @@
         <Errors List="ErrorList" />
         <div class="form-grid">
             <label class="span2">Наименование<input @bind="_c.Name" /></label>
-            <label>ЕИК<input @bind="_c.Eik" readonly="@(DialogMode == Mode.Edit)" /></label>
+            <label>ЕИК<input @bind="_c.Eik" readonly="@(DialogMode == Mode.Edit)" inputmode="numeric" autocomplete="off" /></label>
             @if (DialogMode == Mode.New)
             {
                 <label>Първа финансова година<input type="number" @bind="_year" /></label>
             }
             else { <span></span> }
             <label class="check"><input type="checkbox" @bind="_c.IsVatRegistered" /> Регистрирана по ЗДДС</label>
-            <label>ДДС номер<input @bind="_c.VatNumber" disabled="@(!_c.IsVatRegistered)" /></label>
+            <label>ДДС номер<input @bind="_c.VatNumber" disabled="@(!_c.IsVatRegistered)" autocapitalize="characters" autocomplete="off" /></label>
             <label>Град<input @bind="_c.City" /></label>
-            <label>Пощенски код<input @bind="_c.PostCode" maxlength="4" /></label>
+            <label>Пощенски код<input @bind="_c.PostCode" maxlength="4" inputmode="numeric" autocomplete="postal-code" /></label>
             <label class="span2">Адрес<input @bind="_c.Address" /></label>
-            <label>IBAN на фирмата<input @bind="_c.Iban" /></label>
+            <label>IBAN на фирмата<input @bind="_c.Iban" autocapitalize="characters" autocomplete="off" spellcheck="false" /></label>
             <label>МОЛ<input @bind="_c.Manager" /></label>
-            <label>Лице, подаващо справките по ЗДДС: ЕГН<input @bind="_c.VatSubmitterEgn" /></label>
+            <label>Лице, подаващо справките по ЗДДС: ЕГН<input @bind="_c.VatSubmitterEgn" inputmode="numeric" autocomplete="off" /></label>
             <label>Лице, подаващо справките по ЗДДС: име<input @bind="_c.VatSubmitterName" /></label>
             <label class="check span2"><input type="checkbox" @bind="_c.VatSubmitterIsManager" /> Подава се от управителя (иначе от пълномощник)</label>
         </div>

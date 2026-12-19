@@ -9,25 +9,27 @@
             <ul>@foreach (var e in Errors) { <li>@e</li> }</ul>
         </div>
     }
-    <table class="grid">
-        <thead><tr><th>Фирма</th><th>ЕИК</th><th class="num">Записи</th><th>Съхранявай поне до</th></tr></thead>
-        <tbody>
-            @foreach (var c in Companies)
-            {
-                <tr>
-                    <td>@c.Name</td>
-                    <td>@c.Eik</td>
-                    <td class="num">@c.TotalRows</td>
-                    <td>
-                        @foreach (var r in c.Retention)
-                        {
-                            <div class="small">@r.Category (@r.Years г., @r.Rule.Article): @(r.KeepUntil is { } d ? d.ToString("dd.MM.yyyy") : "няма данни")</div>
-                        }
-                    </td>
-                </tr>
-            }
-        </tbody>
-    </table>
+    <div class="scroll-x">
+        <table class="grid sticky-first">
+            <thead><tr><th>Фирма</th><th>ЕИК</th><th class="num">Записи</th><th>Съхранявай поне до</th></tr></thead>
+            <tbody>
+                @foreach (var c in Companies)
+                {
+                    <tr>
+                        <td>@c.Name</td>
+                        <td>@c.Eik</td>
+                        <td class="num">@c.TotalRows</td>
+                        <td>
+                            @foreach (var r in c.Retention)
+                            {
+                                <div class="small">@r.Category (@r.Years г., @r.Rule.Article): @(r.KeepUntil is { } d ? d.ToString("dd.MM.yyyy") : "няма данни")</div>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
     <p class="muted small">
         Изтриването от сървъра не прекратява задължението за съхранение. Пазете архива поне до посочените дати
         (ведомости за заплати – @AccAI.Core.Archiving.RetentionRules.PayrollYears г., регистри и финансови отчети – @AccAI.Core.Archiving.RetentionRules.RegistersYears г.).

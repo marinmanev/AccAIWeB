@@ -11,8 +11,16 @@
 }
 else
 {
-    <div class="shell">
+    @* One set of screens for every device. Desktop: top bar and a side menu. Tablet: the side menu becomes a drawer opened
+       with the menu button. Phone: the drawer also holds the office links and the company buttons, and a bottom bar gives
+       one-tap access to the most used screens. No menu item depends on hover. *@
+    <div class="shell @(_navOpen ? "nav-open" : "")">
+        <a class="skip-link" href="#main">Към съдържанието</a>
         <header class="topbar">
+            <button type="button" class="nav-toggle" aria-label="@(_navOpen ? "Затвори менюто" : "Отвори менюто")" aria-expanded="@(_navOpen ? "true" : "false")"
+                    aria-controls="app-nav" data-testid="nav-toggle" @onclick="ToggleNav">
+                <Icon Name="@(_navOpen ? "close" : "menu")" Size="22" />
+            </button>
             <a href="/" class="brand"><img src="logo-header.png" alt="AccAI" /></a>
             <div class="company-picker">
                 <label for="company">Фирма:</label>
@@ -24,14 +32,14 @@ else
                 }
                 @if (S.CanEdit)
                 {
-                    <button @onclick="() => _companyDialog = CompanyDialog.Mode.New">Нова фирма</button>
+                    <button class="topbar-action" @onclick="() => OpenCompanyDialog(CompanyDialog.Mode.New)">Нова фирма</button>
                 }
                 @if (S.Company != null)
                 {
-                    <button @onclick="() => _companyDialog = CompanyDialog.Mode.Edit">Данни за фирмата</button>
+                    <button class="topbar-action" @onclick="() => OpenCompanyDialog(CompanyDialog.Mode.Edit)">Данни за фирмата</button>
                 }
             </div>
-            <nav class="topnav">
+            <nav class="topnav" aria-label="Офис">
                 <NavLink href="/archive">Архив</NavLink>
                 @if (S.IsAdmin) { <NavLink href="/office">Офис и потребители</NavLink> }
                 @if (_regulatoryAdmin)
@@ -41,28 +49,56 @@ else
                 <NavLink href="/about">За програмата</NavLink>
             </nav>
             <div class="user">
-                <span title="@S.User!.UserName">@(S.User!.FullName.Length > 0 ? S.User.FullName : S.User.UserName) (@Roles.Short(S.User.Role))</span>
+                <span title="@S.User!.UserName">@UserLabel</span>
                 <form method="post" action="/account/logout"><button type="submit" class="link">Изход</button></form>
             </div>
         </header>
-        <aside class="sidenav">
-            <NavLink href="/assistant">AI асистент</NavLink>
-            <NavLink href="/" Match="NavLinkMatch.All">Продажби</NavLink>
-            <NavLink href="/purchases">Покупки</NavLink>
-            <NavLink href="/bank">Каса и банка</NavLink>
-            <NavLink href="/inventory">Склад</NavLink>
-            <NavLink href="/assets">Дълготрайни активи</NavLink>
-            <NavLink href="/contacts">Контрагенти</NavLink>
-            <NavLink href="/journal">Дневник</NavLink>
-            <NavLink href="/trial-balance">Оборотна ведомост</NavLink>
-            <NavLink href="/vat">ДДС</NavLink>
-            <NavLink href="/payroll">Заплати</NavLink>
-            <NavLink href="/closing">Годишно приключване</NavLink>
-            <NavLink href="/saft">SAF-T</NavLink>
-            <NavLink href="/reports">Справки</NavLink>
-            <NavLink href="/accounts">Сметкоплан</NavLink>
+        <div class="nav-backdrop" @onclick="CloseNav" aria-hidden="true"></div>
+        <aside class="sidenav" id="app-nav" aria-label="Основно меню" @onkeydown="NavKey">
+            <div class="drawer-only drawer-head">
+                <div>
+                    <div class="drawer-user">@UserLabel</div>
+                    @if (S.Company != null) { <div class="muted small">@S.Company.Name</div> }
+                </div>
+                <button type="button" class="icon" aria-label="Затвори менюто" @onclick="CloseNav"><Icon Name="close" /></button>
+            </div>
+            <div class="drawer-only drawer-company">
+                @if (S.CanEdit)
+                {
+                    <button @onclick="() => OpenCompanyDialog(CompanyDialog.Mode.New)"><Icon Name="plus" Size="18" /> Нова фирма</button>
+                }
+                @if (S.Company != null)
+                {
+                    <button @onclick="() => OpenCompanyDialog(CompanyDialog.Mode.Edit)"><Icon Name="edit" Size="18" /> Данни за фирмата</button>
+                }
+            </div>
+            <NavLink href="/assistant"><Icon Name="assistant" /><span>AI асистент</span></NavLink>
+            <NavLink href="/" Match="NavLinkMatch.All"><Icon Name="sales" /><span>Продажби</span></NavLink>
+            <NavLink href="/purchases"><Icon Name="purchases" /><span>Покупки</span></NavLink>
+            <NavLink href="/bank"><Icon Name="bank" /><span>Каса и банка</span></NavLink>
+            <NavLink href="/inventory"><Icon Name="inventory" /><span>Склад</span></NavLink>
+            <NavLink href="/assets"><Icon Name="assets" /><span>Дълготрайни активи</span></NavLink>
+            <NavLink href="/contacts"><Icon Name="contacts" /><span>Контрагенти</span></NavLink>
+            <NavLink href="/journal"><Icon Name="journal" /><span>Дневник</span></NavLink>
+            <NavLink href="/trial-balance"><Icon Name="balance" /><span>Оборотна ведомост</span></NavLink>
+            <NavLink href="/vat"><Icon Name="vat" /><span>ДДС</span></NavLink>
+            <NavLink href="/payroll"><Icon Name="payroll" /><span>Заплати</span></NavLink>
+            <NavLink href="/closing"><Icon Name="closing" /><span>Годишно приключване</span></NavLink>
+            <NavLink href="/saft"><Icon Name="saft" /><span>SAF-T</span></NavLink>
+            <NavLink href="/reports"><Icon Name="reports" /><span>Справки</span></NavLink>
+            <NavLink href="/accounts"><Icon Name="accounts" /><span>Сметкоплан</span></NavLink>
+            <div class="drawer-only drawer-office" role="group" aria-label="Офис">
+                <NavLink href="/archive"><Icon Name="archive" /><span>Архив</span></NavLink>
+                @if (S.IsAdmin) { <NavLink href="/office"><Icon Name="office" /><span>Офис и потребители</span></NavLink> }
+                @if (_regulatoryAdmin)
+                {
+                    <NavLink href="/admin/regulatory-center"><Icon Name="regulatory" /><span>Нормативни промени@(_regulatoryUnread > 0 ? $" ({_regulatoryUnread})" : "")</span></NavLink>
+                }
+                <NavLink href="/about"><Icon Name="about" /><span>За програмата</span></NavLink>
+                <form method="post" action="/account/logout"><button type="submit" class="drawer-logout"><Icon Name="logout" /><span>Изход</span></button></form>
+            </div>
         </aside>
-        <main class="page">
+        <main class="page" id="main" tabindex="-1">
             @if (S.Company == null && !IsOfficePage)
             {
                 <div class="empty">
@@ -83,6 +119,14 @@ else
                 @Body
             }
         </main>
+        <nav class="bottomnav" aria-label="Бърз достъп">
+            <NavLink href="/" Match="NavLinkMatch.All"><Icon Name="sales" /><span>Продажби</span></NavLink>
+            <NavLink href="/purchases"><Icon Name="purchases" /><span>Покупки</span></NavLink>
+            <NavLink href="/payroll"><Icon Name="payroll" /><span>Заплати</span></NavLink>
+            <NavLink href="/reports"><Icon Name="reports" /><span>Справки</span></NavLink>
+            <button type="button" aria-expanded="@(_navOpen ? "true" : "false")" aria-controls="app-nav" data-testid="bottom-menu" @onclick="ToggleNav"><Icon Name="menu" /><span>Меню</span></button>
+        </nav>
+        <div class="offline-banner" role="status" aria-live="polite">Няма връзка с интернет. Действията ще бъдат изпълнени едва след възстановяване на връзката; проверете резултата, преди да продължите.</div>
     </div>
 
     @if (_companyDialog != null)
@@ -100,6 +144,19 @@ else
     private CompanyDialog.Mode? _companyDialog;
     private bool _regulatoryAdmin;
     private int _regulatoryUnread;
+    private bool _navOpen;
+
+    private string UserLabel => $"{(S.User!.FullName.Length > 0 ? S.User.FullName : S.User.UserName)} ({Roles.Short(S.User.Role)})";
+
+    private void ToggleNav() => _navOpen = !_navOpen;
+    private void CloseNav() => _navOpen = false;
+    private void NavKey(KeyboardEventArgs e) { if (e.Key == "Escape") _navOpen = false; }
+
+    private void OpenCompanyDialog(CompanyDialog.Mode mode)
+    {
+        _navOpen = false;
+        _companyDialog = mode;
+    }
 
     // Office, archive and about pages work without a company (e.g. importing the first one).
     private bool IsOfficePage
@@ -128,7 +185,12 @@ else
     }
 
     private void Refresh() => InvokeAsync(StateHasChanged);
-    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => Refresh();
+    // Choosing a screen in the drawer closes it, so the menu never stays over the content.
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    {
+        _navOpen = false;
+        Refresh();
+    }
 
     public void Dispose()
     {

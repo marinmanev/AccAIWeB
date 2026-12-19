@@ -3,14 +3,14 @@
 <PageTitle>Контрагенти · AccAI</PageTitle>
 <h1>Контрагенти</h1>
 <Errors List="ErrorList" Notice="@Notice" />
-<div style="display:grid; grid-template-columns: 1fr 340px; gap: 16px; align-items:start">
+<div class="split">
     <div>
         <div class="toolbar">
             <label class="grow">Търсене<input @bind="_search" @bind:after="LoadAsync" placeholder="име, ЕИК или ДДС номер" /></label>
             @if (S.CanEdit) { <button @onclick="New">Нов контрагент</button> }
         </div>
         <div class="table-wrap">
-            <table class="grid">
+            <table class="grid cards-sm">
                 <thead><tr><th>Име</th><th>ЕИК</th><th>ДДС номер</th><th>Град</th><th>Клиент</th><th>Доставчик</th></tr></thead>
                 <tbody>
                     @foreach (var c in _contacts)
@@ -23,20 +23,20 @@
             </table>
         </div>
     </div>
-    <div class="card">
+    <div class="card" data-edit-form>
         <h2 style="margin-top:0">@(_form.Id == 0 ? "Нов контрагент" : "Редакция")</h2>
         <fieldset disabled="@(!S.CanEdit)" style="border:0;padding:0;margin:0">
             <label>Име<input @bind="_form.Name" /></label>
             <label class="check"><input type="checkbox" @bind="_form.IsPerson" /> Физическо лице</label>
-            <label>ЕИК / ЕГН<input @bind="_form.Eik" /></label>
-            <label>ДДС номер<input @bind="_form.VatNumber" /></label>
+            <label>ЕИК / ЕГН<input @bind="_form.Eik" inputmode="numeric" autocomplete="off" /></label>
+            <label>ДДС номер<input @bind="_form.VatNumber" autocapitalize="characters" autocomplete="off" /></label>
             <label>Държава (код)<input @bind="_form.Country" maxlength="2" /></label>
             <label>Град<input @bind="_form.City" /></label>
             <label>Адрес<input @bind="_form.Address" /></label>
             <label>МОЛ<input @bind="_form.Manager" /></label>
-            <label>Имейл<input @bind="_form.Email" /></label>
-            <label>Телефон<input @bind="_form.Phone" /></label>
-            <label>IBAN<input @bind="_form.Iban" /></label>
+            <label>Имейл<input type="email" @bind="_form.Email" autocomplete="email" /></label>
+            <label>Телефон<input type="tel" @bind="_form.Phone" autocomplete="tel" /></label>
+            <label>IBAN<input @bind="_form.Iban" autocapitalize="characters" autocomplete="off" spellcheck="false" /></label>
             <label class="check"><input type="checkbox" @bind="_form.IsCustomer" /> Клиент</label>
             <label class="check"><input type="checkbox" @bind="_form.IsSupplier" /> Доставчик</label>
             <div class="toolbar" style="margin-top:12px">

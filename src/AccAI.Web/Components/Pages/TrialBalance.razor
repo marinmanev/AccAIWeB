@@ -11,7 +11,7 @@
     <button disabled="@(_rows.Count == 0)" @onclick="ExcelAsync">Excel</button>
 </div>
 <div class="table-wrap">
-    <table class="grid">
+    <table class="grid sticky-first">
         <thead><tr><th>Сметка</th><th>Наименование</th><th class="num">Нач. Дт</th><th class="num">Нач. Кт</th><th class="num">Обороти Дт</th><th class="num">Обороти Кт</th><th class="num">Кр. Дт</th><th class="num">Кр. Кт</th></tr></thead>
         <tbody>
             @foreach (var r in _rows)

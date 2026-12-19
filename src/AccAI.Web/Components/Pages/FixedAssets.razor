@@ -3,7 +3,7 @@
 <PageTitle>Дълготрайни активи · AccAI</PageTitle>
 <h1>Дълготрайни активи</h1>
 <Errors List="ErrorList" Notice="@Notice" />
-<div style="display:grid; grid-template-columns: 1fr 340px; gap:16px; align-items:start">
+<div class="split">
     <div>
         <div class="toolbar">
             <label>Към дата<input type="date" @bind="_asOf" @bind:after="LoadAsync" /></label>
@@ -14,7 +14,7 @@
             }
         </div>
         <div class="table-wrap">
-            <table class="grid">
+            <table class="grid cards-sm">
                 <thead><tr><th>Инв. №</th><th>Наименование</th><th>В експлоатация</th><th class="num">Стойност</th><th class="num">Счет. аморт.</th><th class="num">Балансова ст.</th><th class="num">Дан. аморт.</th><th class="num">Дан. ст.</th><th>Отписан</th></tr></thead>
                 <tbody>
                     @foreach (var r in _register)
@@ -28,7 +28,7 @@
             </table>
         </div>
     </div>
-    <div class="card">
+    <div class="card" data-edit-form>
         <h2 style="margin-top:0">@(_form.Id == 0 ? "Нов актив" : "Редакция")</h2>
         <fieldset disabled="@(!S.CanEdit)" style="border:0;padding:0;margin:0">
             <label>Инвентарен номер<input @bind="_form.Code" /></label>

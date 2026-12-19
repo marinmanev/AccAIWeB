@@ -43,8 +43,15 @@ public abstract class AppPage : ComponentBase, IDisposable
     });
 
     /// <summary>Runs an action, turning refused saves into messages instead of a broken page.</summary>
-    protected async Task<bool> TryAsync(Func<Task> action, string? notice = null)
+    /// <param name="exclusive">
+    /// While an exclusive action runs, a second one on the same screen is refused (returns false and changes nothing):
+    /// a double tap on a phone, or a tap that arrives before the button is shown disabled, must not save, post or pay
+    /// twice. Pure reads that may overlap an action pass false.
+    /// </param>
+    protected async Task<bool> TryAsync(Func<Task> action, string? notice = null, bool exclusive = true)
     {
+        if (exclusive && _exclusiveRunning) return false;
+        if (exclusive) _exclusiveRunning = true;
         ErrorList.Clear();
         Notice = null;
         Busy = true;
@@ -60,9 +67,15 @@ public abstract class AppPage : ComponentBase, IDisposable
             Log.LogWarning(e, "Action failed");
             ErrorList.Add(e.Message);
         }
-        finally { Busy = false; }
+        finally
+        {
+            Busy = false;
+            if (exclusive) _exclusiveRunning = false;
+        }
         return false;
     }
+
+    private bool _exclusiveRunning;
 
     protected async Task DownloadAsync(string fileName, byte[] content, string contentType = "application/octet-stream")
     {

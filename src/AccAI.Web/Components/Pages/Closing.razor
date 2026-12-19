@@ -90,7 +90,7 @@
         </div>
     }
     <div class="table-wrap">
-        <table class="grid" data-testid="tax-diff-table">
+        <table class="grid cards-sm" data-testid="tax-diff-table">
             <thead><tr><th>Година</th><th>Описание</th><th>Вид</th><th>Посока</th><th class="num">Сума</th><th class="num">Сторнирано</th><th class="num">Остатък</th><th>Основание</th><th>Документ</th><th></th></tr></thead>
             <tbody>
                 @foreach (var d in _differences)
@@ -154,15 +154,17 @@
                     {
                         <tr>
                             <td colspan="10">
-                                <table class="grid small">
-                                    <thead><tr><th>Време (UTC)</th><th>Потребител</th><th>Запис</th><th>Действие</th><th>Стойности</th></tr></thead>
-                                    <tbody>
-                                        @foreach (var h in _history)
-                                        {
-                                            <tr><td>@h.TimestampUtc.ToString("yyyy-MM-dd HH:mm:ss")</td><td>@h.UserName</td><td>@(h.EntityType == nameof(TaxDifference) ? "Разлика" : "Сторниране")</td><td>@h.Action</td><td><code>@h.Changes</code></td></tr>
-                                        }
-                                    </tbody>
-                                </table>
+                                <div class="scroll-x">
+                                    <table class="grid cards-sm small">
+                                        <thead><tr><th>Време (UTC)</th><th>Потребител</th><th>Запис</th><th>Действие</th><th>Стойности</th></tr></thead>
+                                        <tbody>
+                                            @foreach (var h in _history)
+                                            {
+                                                <tr><td>@h.TimestampUtc.ToString("yyyy-MM-dd HH:mm:ss")</td><td>@h.UserName</td><td>@(h.EntityType == nameof(TaxDifference) ? "Разлика" : "Сторниране")</td><td>@h.Action</td><td><code>@h.Changes</code></td></tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </div>
                             </td>
                         </tr>
                     }
@@ -189,7 +191,7 @@
         </div>
     }
     <div class="table-wrap">
-        <table class="grid">
+        <table class="grid cards-sm">
             <thead><tr><th>Година</th><th>Допустима до</th><th>За @_year</th><th class="num">Първоначална сума</th><th class="num">Използвана</th><th class="num">Остатък</th><th>Източник</th><th></th></tr></thead>
             <tbody>
                 @foreach (var loss in _losses)
@@ -247,7 +249,7 @@
         </div>
     }
     <div class="table-wrap">
-        <table class="grid">
+        <table class="grid cards-sm">
             <thead><tr><th>Проект</th><th>Дейност</th><th class="num">Разход</th><th>Условия</th><th class="num">Доп. намаление</th><th>Документ</th><th></th></tr></thead>
             <tbody>
                 @foreach (var expense in _rdExpenses)
@@ -272,7 +274,7 @@
     </div>
     <p class="muted small">Допълнително намаление, включено в данъчния резултат: <b>@Money(_rdExpenses.Sum(x => x.AdditionalReduction))</b></p>
 </div>
-<div style="display:grid; grid-template-columns: 1fr 1fr; gap:16px; align-items:start">
+<div class="split halves">
     <div>
         <h2>Счетоводен баланс</h2>
         <StatementTable Lines="_balance" Year="_year" />

@@ -13,8 +13,8 @@
     <label>До<input type="date" @bind="_to" @bind:after="LoadAsync" /></label>
     <label class="grow">Търсене<input @bind="_filter" @bind:event="oninput" placeholder="описание или номер" /></label>
 </div>
-<div class="table-wrap" style="max-height: calc(100vh - 470px)">
-    <table class="grid">
+<div class="table-wrap journal-entries">
+    <table class="grid cards-sm">
         <thead><tr><th>№</th><th>Дата</th><th>Описание</th><th class="num">Сума</th><th>Сторнирана</th><th>Въвел</th></tr></thead>
         <tbody>
             @foreach (var e in Visible)
@@ -29,15 +29,17 @@
 </div>
 @if (_entries.Count == Limit) { <p class="muted small">Показани са последните @Limit статии за периода.</p> }
 <h2>Редове на статията</h2>
-<table class="grid">
-    <thead><tr><th>Сметка</th><th>Контрагент</th><th class="num">Дебит</th><th class="num">Кредит</th></tr></thead>
-    <tbody>
-        @foreach (var l in _selected?.Lines ?? [])
-        {
-            <tr><td>@l.Account</td><td>@l.Contact?.Name</td><td class="num">@(l.Debit != 0 ? Money(l.Debit) : "")</td><td class="num">@(l.Credit != 0 ? Money(l.Credit) : "")</td></tr>
-        }
-    </tbody>
-</table>
+<div class="scroll-x">
+    <table class="grid cards-sm">
+        <thead><tr><th>Сметка</th><th>Контрагент</th><th class="num">Дебит</th><th class="num">Кредит</th></tr></thead>
+        <tbody>
+            @foreach (var l in _selected?.Lines ?? [])
+            {
+                <tr><td>@l.Account</td><td>@l.Contact?.Name</td><td class="num">@(l.Debit != 0 ? Money(l.Debit) : "")</td><td class="num">@(l.Credit != 0 ? Money(l.Credit) : "")</td></tr>
+            }
+        </tbody>
+    </table>
+</div>
 
 @if (_new)
 {

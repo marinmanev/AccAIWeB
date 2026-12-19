@@ -26,7 +26,7 @@ else
         <h2 style="margin-top:0">Потребители</h2>
         <p class="muted">Всеки потребител влиза с имейла си и вижда всички фирми на офиса според ролята си.</p>
         <div class="table-wrap">
-            <table class="grid">
+            <table class="grid cards-sm">
                 <thead><tr><th>Имейл</th><th>Име</th><th>Роля</th><th>Активен</th><th></th></tr></thead>
                 <tbody>
                     @foreach (var u in _users)
@@ -105,7 +105,7 @@ else
         <h3 style="margin-top:24px">Възстановяване на фирми от архив на офис</h3>
         <p>Качете ZIP, изтеглен от тази страница. Архивът се проверява изцяло (контролни суми и всеки файл на фирма); ако някоя фирма вече е в офиса, нищо не се възстановява. Потребителите не се възстановяват, защото архивът не съдържа пароли.</p>
         <label class="button">Избери архив (ZIP)
-            <InputFile accept=".zip" OnChange="RestoreAsync" style="display:none" />
+            <InputFile accept=".zip,application/zip,application/x-zip-compressed" OnChange="RestoreAsync" class="file-input" />
         </label>
 
         <h3 style="margin-top:24px">Закриване на офиса</h3>
@@ -125,7 +125,7 @@ else
         @if (_closeReport?.IsValid == true)
         {
             <label class="button">2. Качи запазения архив
-                <InputFile accept=".zip" OnChange="UploadCloseArchiveAsync" style="display:none" />
+                <InputFile accept=".zip,application/zip,application/x-zip-compressed" OnChange="UploadCloseArchiveAsync" class="file-input" />
             </label>
         }
         @if (_closeUploaded != null)
@@ -144,7 +144,7 @@ else
                 <Errors List="_formErrors" />
                 @if (_form.Id == 0)
                 {
-                    <label>Имейл (с него влиза)<input type="email" @bind="_form.UserName" /></label>
+                    <label>Имейл (с него влиза)<input type="email" @bind="_form.UserName" autocomplete="off" autocapitalize="none" /></label>
                 }
                 else
                 {

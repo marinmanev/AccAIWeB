@@ -104,7 +104,7 @@
         {
             <h3>Доставки и събития за счетоводна проверка</h3>
             <div class="table-wrap">
-                <table class="grid">
+                <table class="grid cards-sm">
                     <thead><tr><th>Дата</th><th>Източник</th><th>Описание</th><th class="num">Основа</th><th>Причина</th></tr></thead>
                     <tbody>
                         @foreach (var item in t.Events.Where(x => x.Decision == VatTurnoverDecision.RequiresReview))
@@ -146,7 +146,7 @@
         @if (t.Events.Any(x => x.AdjustmentId is not null))
         {
             <div class="table-wrap">
-                <table class="grid">
+                <table class="grid cards-sm">
                     <thead><tr><th>Дата</th><th>Описание</th><th class="num">Сума</th><th>Класификация</th><th>Правно основание</th><th>Доказателство</th><th></th></tr></thead>
                     <tbody>
                         @foreach (var item in t.Events.Where(x => x.AdjustmentId is not null))
@@ -203,48 +203,56 @@
     <div class="table-wrap">
     @if (_tab == 0)
     {
-        <table class="grid" style="max-width:900px">
-            <thead><tr><th>Клетка</th><th>Показател</th><th class="num">Сума</th></tr></thead>
-            <tbody>@foreach (var l in Lines(f)) { <tr><td>@l.Cell</td><td>@l.Name</td><td class="num">@(l.Cell == "33" ? l.Amount.ToString("0.00", Bg) : Money(l.Amount))</td></tr> }</tbody>
-        </table>
+        <div class="scroll-x">
+            <table class="grid cards-sm" style="max-width:900px">
+                <thead><tr><th>Клетка</th><th>Показател</th><th class="num">Сума</th></tr></thead>
+                <tbody>@foreach (var l in Lines(f)) { <tr><td>@l.Cell</td><td>@l.Name</td><td class="num">@(l.Cell == "33" ? l.Amount.ToString("0.00", Bg) : Money(l.Amount))</td></tr> }</tbody>
+            </table>
+        </div>
     }
     else if (_tab == 1)
     {
-        <table class="grid">
-            <thead><tr><th>№</th><th>Вид</th><th>Номер</th><th>Дата</th><th>ИН</th><th>Контрагент</th><th class="num">ДО общо (10)</th><th class="num">ДДС общо (20)</th><th class="num">ДО 20% (11)</th>
-                <th class="num">ДО 9% (13)</th><th class="num">ВОП (12)</th><th class="num">чл.82 (26)</th><th class="num">0% гл.3 (14)</th><th class="num">ВОД (15)</th><th class="num">чл.21 (17)</th><th class="num">Освободени (19)</th></tr></thead>
-            <tbody>
-                @foreach (var r in _data.Sales)
-                {
-                    <tr><td>@r.Row</td><td>@r.DocTypeCode</td><td>@r.Number</td><td>@Date(r.Date)</td><td>@r.CounterpartyId</td><td>@r.CounterpartyName</td>
-                        <td class="num">@Money(r.TotalBase)</td><td class="num">@Money(r.TotalVat)</td><td class="num">@Money(r.Base20)</td><td class="num">@Money(r.Base9)</td>
-                        <td class="num">@Money(r.BaseIntraEuAcq)</td><td class="num">@Money(r.BaseArt82)</td><td class="num">@Money(r.BaseExport)</td><td class="num">@Money(r.BaseIntraEuSupply)</td>
-                        <td class="num">@Money(r.BaseEuServices)</td><td class="num">@Money(r.BaseExempt)</td></tr>
-                }
-            </tbody>
-        </table>
+        <div class="scroll-x">
+            <table class="grid sticky-first">
+                <thead><tr><th>№</th><th>Вид</th><th>Номер</th><th>Дата</th><th>ИН</th><th>Контрагент</th><th class="num">ДО общо (10)</th><th class="num">ДДС общо (20)</th><th class="num">ДО 20% (11)</th>
+                    <th class="num">ДО 9% (13)</th><th class="num">ВОП (12)</th><th class="num">чл.82 (26)</th><th class="num">0% гл.3 (14)</th><th class="num">ВОД (15)</th><th class="num">чл.21 (17)</th><th class="num">Освободени (19)</th></tr></thead>
+                <tbody>
+                    @foreach (var r in _data.Sales)
+                    {
+                        <tr><td>@r.Row</td><td>@r.DocTypeCode</td><td>@r.Number</td><td>@Date(r.Date)</td><td>@r.CounterpartyId</td><td>@r.CounterpartyName</td>
+                            <td class="num">@Money(r.TotalBase)</td><td class="num">@Money(r.TotalVat)</td><td class="num">@Money(r.Base20)</td><td class="num">@Money(r.Base9)</td>
+                            <td class="num">@Money(r.BaseIntraEuAcq)</td><td class="num">@Money(r.BaseArt82)</td><td class="num">@Money(r.BaseExport)</td><td class="num">@Money(r.BaseIntraEuSupply)</td>
+                            <td class="num">@Money(r.BaseEuServices)</td><td class="num">@Money(r.BaseExempt)</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
     }
     else if (_tab == 2)
     {
-        <table class="grid">
-            <thead><tr><th>№</th><th>Вид</th><th>Номер</th><th>Дата</th><th>ИН</th><th>Контрагент</th><th class="num">Без ДК (30)</th><th class="num">ДО пълен ДК (31)</th><th class="num">ДДС пълен ДК (41)</th>
-                <th class="num">ДО частичен (32)</th><th class="num">ДДС частичен (42)</th><th class="num">Тристранна (44)</th></tr></thead>
-            <tbody>
-                @foreach (var r in _data.Purchases)
-                {
-                    <tr><td>@r.Row</td><td>@r.DocTypeCode</td><td>@r.Number</td><td>@Date(r.Date)</td><td>@r.CounterpartyId</td><td>@r.CounterpartyName</td>
-                        <td class="num">@Money(r.NoCredit)</td><td class="num">@Money(r.BaseFull)</td><td class="num">@Money(r.VatFull)</td><td class="num">@Money(r.BasePartial)</td>
-                        <td class="num">@Money(r.VatPartial)</td><td class="num">@Money(r.BaseTriangular)</td></tr>
-                }
-            </tbody>
-        </table>
+        <div class="scroll-x">
+            <table class="grid sticky-first">
+                <thead><tr><th>№</th><th>Вид</th><th>Номер</th><th>Дата</th><th>ИН</th><th>Контрагент</th><th class="num">Без ДК (30)</th><th class="num">ДО пълен ДК (31)</th><th class="num">ДДС пълен ДК (41)</th>
+                    <th class="num">ДО частичен (32)</th><th class="num">ДДС частичен (42)</th><th class="num">Тристранна (44)</th></tr></thead>
+                <tbody>
+                    @foreach (var r in _data.Purchases)
+                    {
+                        <tr><td>@r.Row</td><td>@r.DocTypeCode</td><td>@r.Number</td><td>@Date(r.Date)</td><td>@r.CounterpartyId</td><td>@r.CounterpartyName</td>
+                            <td class="num">@Money(r.NoCredit)</td><td class="num">@Money(r.BaseFull)</td><td class="num">@Money(r.VatFull)</td><td class="num">@Money(r.BasePartial)</td>
+                            <td class="num">@Money(r.VatPartial)</td><td class="num">@Money(r.BaseTriangular)</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
     }
     else
     {
-        <table class="grid" style="max-width:900px">
-            <thead><tr><th>№</th><th>ДДС номер</th><th class="num">ВОД стоки (к.3)</th><th class="num">Тристранни (к.4)</th><th class="num">Услуги (к.5)</th></tr></thead>
-            <tbody>@foreach (var r in _data.Vies) { <tr><td>@r.Row</td><td>@r.VatNumber</td><td class="num">@Money(r.Goods)</td><td class="num">@Money(r.Triangular)</td><td class="num">@Money(r.Services)</td></tr> }</tbody>
-        </table>
+        <div class="scroll-x">
+            <table class="grid cards-sm" style="max-width:900px">
+                <thead><tr><th>№</th><th>ДДС номер</th><th class="num">ВОД стоки (к.3)</th><th class="num">Тристранни (к.4)</th><th class="num">Услуги (к.5)</th></tr></thead>
+                <tbody>@foreach (var r in _data.Vies) { <tr><td>@r.Row</td><td>@r.VatNumber</td><td class="num">@Money(r.Goods)</td><td class="num">@Money(r.Triangular)</td><td class="num">@Money(r.Services)</td></tr> }</tbody>
+            </table>
+        </div>
     }
     </div>
 }
@@ -298,7 +306,7 @@
         {
             var p = Period;
             _data = await S.Run(s => s.Vat.PrepareAsync(S.CompanyId, p, _coefficient));
-        });
+        }, exclusive: false);
 
         _turnover = null;
         _turnoverNotice = null;
@@ -307,7 +315,7 @@
             await TryAsync(async () =>
             {
                 _turnover = await S.Run(s => s.Vat.AnnualTurnoverAsync(S.CompanyId, _year));
-            });
+            }, exclusive: false);
         }
         else if (_year == 2025)
         {

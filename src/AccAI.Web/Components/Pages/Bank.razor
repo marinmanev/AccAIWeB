@@ -26,12 +26,12 @@
     @if (S.CanEdit)
     {
         <label class="button" title="Банково извлечение camt.053 (XML)">Импорт на извлечение (XML)
-            <InputFile accept=".xml" OnChange="ImportAsync" style="display:none" />
+            <InputFile accept=".xml,text/xml,application/xml" OnChange="ImportAsync" class="file-input" />
         </label>
     }
 </div>
 <div class="table-wrap">
-    <table class="grid">
+    <table class="grid cards-sm">
         <thead><tr><th>Дата</th><th>Номер</th><th>Вид</th><th>Контрагент</th><th>Основание</th><th class="num">Сума</th><th>Статус</th></tr></thead>
         <tbody>
             @foreach (var p in _payments)
@@ -65,18 +65,20 @@
             <p>Прочетени @_imported.Count движения: @_imported.Count(l => l.Line.FullyMatched) с пълно съвпадение,
                @_imported.Count(l => !l.Line.AlreadyImported && !l.Line.FullyMatched) за преглед, @_imported.Count(l => l.Line.AlreadyImported) вече импортирани.
                Всички нови са записани като чернови в „Каса и банка“.</p>
-            <table class="grid">
-                <thead><tr><th>Дата</th><th class="num">Сума</th><th>Наредител / получател</th><th>Основание</th><th>Разпознато</th><th>Резултат</th></tr></thead>
-                <tbody>
-                    @foreach (var r in _imported)
-                    {
-                        <tr><td>@Date(r.Line.Transaction.BookingDate)</td><td class="num">@Money(r.Line.Transaction.Amount)</td><td>@r.Line.Transaction.CounterpartyName</td>
-                            <td>@r.Line.Transaction.Reference</td>
-                            <td>@(r.Line.Suggestions.Count == 0 ? "няма" : string.Join("; ", r.Line.Suggestions.Select(s => $"{s.Item.Number} {Money(s.Amount)} ({s.Reason})")))</td>
-                            <td>@r.State</td></tr>
-                    }
-                </tbody>
-            </table>
+            <div class="scroll-x">
+                <table class="grid cards-sm">
+                    <thead><tr><th>Дата</th><th class="num">Сума</th><th>Наредител / получател</th><th>Основание</th><th>Разпознато</th><th>Резултат</th></tr></thead>
+                    <tbody>
+                        @foreach (var r in _imported)
+                        {
+                            <tr><td>@Date(r.Line.Transaction.BookingDate)</td><td class="num">@Money(r.Line.Transaction.Amount)</td><td>@r.Line.Transaction.CounterpartyName</td>
+                                <td>@r.Line.Transaction.Reference</td>
+                                <td>@(r.Line.Suggestions.Count == 0 ? "няма" : string.Join("; ", r.Line.Suggestions.Select(s => $"{s.Item.Number} {Money(s.Amount)} ({s.Reason})")))</td>
+                                <td>@r.State</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
         </ChildContent>
         <Footer>
             <button class="primary" disabled="@(_postedMatched || !_imported.Any(r => r.Line.FullyMatched))" @onclick="PostMatchedAsync">Осчетоводи пълните съвпадения</button>

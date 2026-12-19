@@ -19,18 +19,40 @@
 </div>
 @if (_rows != null)
 {
+    <div class="toolbar">
+        <label class="grow">Търсене в резултата<input type="search" @bind="_filter" @bind:event="oninput" placeholder="текст, номер или сума" enterkeyhint="search" data-testid="report-filter" /></label>
+        <span class="muted small" data-testid="report-count">Показани @Visible.Count от @_rows.Count реда. Докоснете заглавие на колона за подреждане, а ред – за детайли.</span>
+    </div>
     <div class="table-wrap">
-        <table class="grid">
-            <thead><tr>@foreach (var p in _props) { <th class="@(IsNumber(p) ? "num" : "")">@Headers.GetValueOrDefault(p.Name, p.Name)</th> }</tr></thead>
-            <tbody>
-                @foreach (var row in _rows)
+        <table class="grid sticky-first" data-testid="report-table">
+            <thead><tr>@foreach (var p in _props)
                 {
-                    <tr>@foreach (var p in _props) { <td class="@(IsNumber(p) ? "num" : "")">@Format(p.GetValue(row))</td> }</tr>
+                    <th class="@(IsNumber(p) ? "num" : "")" aria-sort="@AriaSort(p)">
+                        <button type="button" class="th-sort" @onclick="() => SortBy(p)">@Headers.GetValueOrDefault(p.Name, p.Name)<span aria-hidden="true">@SortMark(p)</span></button>
+                    </th>
+                }</tr></thead>
+            <tbody>
+                @foreach (var row in Visible)
+                {
+                    <tr class="clickable @(row == _detail ? "selected" : "")" @onclick="() => _detail = row">@foreach (var p in _props) { <td class="@(IsNumber(p) ? "num" : "")">@Format(p.GetValue(row))</td> }</tr>
                 }
             </tbody>
         </table>
     </div>
     @if (_rows.Count == 0) { <p class="muted">Няма данни за периода.</p> }
+    else if (Visible.Count == 0) { <p class="muted">Няма редове, отговарящи на търсенето.</p> }
+    @if (_detail != null)
+    {
+        <section class="card detail-card" data-testid="report-detail" aria-label="Детайли на реда">
+            <div class="detail-head"><h2>Детайли</h2><button type="button" class="icon" aria-label="Затвори детайлите" @onclick="() => _detail = null">✕</button></div>
+            <dl class="detail-list">
+                @foreach (var p in _props)
+                {
+                    <dt>@Headers.GetValueOrDefault(p.Name, p.Name)</dt><dd class="@(IsNumber(p) ? "num" : "")">@Format(p.GetValue(_detail))</dd>
+                }
+            </dl>
+        </section>
+    }
 }
 
 @code {
@@ -65,10 +87,55 @@
     private DateOnly _from = new(DateTime.Today.Year, 1, 1), _to = DateOnly.FromDateTime(DateTime.Today);
     private IList? _rows;
     private PropertyInfo[] _props = [];
+    // Searching, sorting and the detail view only change what is shown; the report and its Excel export stay complete.
+    private string _filter = "";
+    private PropertyInfo? _sort;
+    private bool _desc;
+    private object? _detail;
+
+    private List<object> Visible
+    {
+        get
+        {
+            if (_rows == null) return [];
+            IEnumerable<object> rows = _rows.Cast<object>();
+            var f = _filter.Trim();
+            if (f.Length > 0)
+                rows = rows.Where(r => _props.Any(p => Format(p.GetValue(r)).Contains(f, StringComparison.CurrentCultureIgnoreCase)
+                                                    || (p.GetValue(r)?.ToString() ?? "").Contains(f, StringComparison.CurrentCultureIgnoreCase)));
+            if (_sort is { } sp)
+                rows = _desc ? rows.OrderByDescending(r => sp.GetValue(r), ValueComparer.Instance) : rows.OrderBy(r => sp.GetValue(r), ValueComparer.Instance);
+            return rows.ToList();
+        }
+    }
+
+    private void SortBy(PropertyInfo p)
+    {
+        if (_sort == p) _desc = !_desc;
+        else { _sort = p; _desc = false; }
+    }
+
+    private string AriaSort(PropertyInfo p) => _sort != p ? "none" : _desc ? "descending" : "ascending";
+    private string SortMark(PropertyInfo p) => _sort != p ? "" : _desc ? " ▼" : " ▲";
+
+    private sealed class ValueComparer : IComparer<object?>
+    {
+        public static readonly ValueComparer Instance = new();
+        public int Compare(object? x, object? y) => (x, y) switch
+        {
+            (null, null) => 0,
+            (null, _) => -1,
+            (_, null) => 1,
+            (string a, string b) => string.Compare(a, b, StringComparison.CurrentCultureIgnoreCase),
+            (IComparable a, _) when x.GetType() == y.GetType() => a.CompareTo(y),
+            _ => string.Compare(x.ToString(), y.ToString(), StringComparison.CurrentCultureIgnoreCase),
+        };
+    }
 
     protected override Task LoadAsync()
     {
         _rows = null;
+        _detail = null;
         return Task.CompletedTask;
     }
 
@@ -78,6 +145,8 @@
         await TryAsync(async () =>
         {
             _rows = await S.Run(s => report.Load(s, S.CompanyId, _from, _to));
+            _detail = null;
+            _sort = null;
             _props = _rows.GetType().GetGenericArguments()[0].GetProperties();
         });
     }

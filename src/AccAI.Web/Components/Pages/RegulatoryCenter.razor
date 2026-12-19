@@ -81,7 +81,7 @@ else
 
         case "documents":
             <div class="table-wrap">
-                <table class="grid">
+                <table class="grid cards-sm">
                     <thead><tr><th>Изтеглен</th><th>Документ</th><th>Области</th><th>Версия</th><th>Статус</th><th>SHA-256</th><th></th></tr></thead>
                     <tbody>
                         @foreach (var doc in _d.NewDocuments)
@@ -147,23 +147,25 @@ else
                         <span class="badge @(a.Status == AnalysisStatus.Succeeded ? "ok" : "warn")">@AnalysisText(a.Status)</span>
                     </summary>
                     <p class="small muted">@a.Analyzer · @a.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm") @(a.ReviewReasons is null ? "" : " · " + a.ReviewReasons) @(a.Error is null ? "" : " · " + a.Error)</p>
-                    <table class="grid">
-                        <thead><tr><th>Вид</th><th>§</th><th>Чл.</th><th>Ал.</th><th>Т.</th><th>Стр.</th><th>Откъс от оригинала</th><th>Увереност</th><th>Проверка</th></tr></thead>
-                        <tbody>
-                            @foreach (var f in a.Findings.OrderBy(f => f.Page).ThenBy(f => f.Id))
-                            {
-                                <tr style="@(f.Verification == FindingVerification.NotFoundInSource ? "opacity:.5; text-decoration:line-through" : "")">
-                                    <td>@FindingText(f.Kind)</td><td>@f.Section</td><td>@f.Article</td><td>@f.Paragraph</td><td>@f.Point</td><td>@f.Page</td>
-                                    <td class="small">„@f.Excerpt“
-                                        @if (f.OldText is not null) { <div><del>@f.OldText</del> → <ins>@f.NewText</ins></div> }
-                                        @if (f.Value is not null) { <div><strong>@f.RuleCode = @f.Value @f.Unit</strong></div> }
-                                    </td>
-                                    <td>@((f.Confidence * 100).ToString("0"))%</td>
-                                    <td class="small">@VerificationText(f.Verification)</td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
+                    <div class="scroll-x">
+                        <table class="grid cards-sm">
+                            <thead><tr><th>Вид</th><th>§</th><th>Чл.</th><th>Ал.</th><th>Т.</th><th>Стр.</th><th>Откъс от оригинала</th><th>Увереност</th><th>Проверка</th></tr></thead>
+                            <tbody>
+                                @foreach (var f in a.Findings.OrderBy(f => f.Page).ThenBy(f => f.Id))
+                                {
+                                    <tr style="@(f.Verification == FindingVerification.NotFoundInSource ? "opacity:.5; text-decoration:line-through" : "")">
+                                        <td>@FindingText(f.Kind)</td><td>@f.Section</td><td>@f.Article</td><td>@f.Paragraph</td><td>@f.Point</td><td>@f.Page</td>
+                                        <td class="small">„@f.Excerpt“
+                                            @if (f.OldText is not null) { <div><del>@f.OldText</del> → <ins>@f.NewText</ins></div> }
+                                            @if (f.Value is not null) { <div><strong>@f.RuleCode = @f.Value @f.Unit</strong></div> }
+                                        </td>
+                                        <td>@((f.Confidence * 100).ToString("0"))%</td>
+                                        <td class="small">@VerificationText(f.Verification)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
                 </details>
             }
             break;
@@ -219,7 +221,7 @@ else
                 Автоматичните опити след грешка се разреждат (30 мин., 1 ч., 2 ч. … до 24 ч.); „Провери сега“ не чака.
             </p>
             <div class="table-wrap">
-                <table class="grid">
+                <table class="grid cards-sm">
                     <thead><tr><th>Източник</th><th>Статус</th><th>Последен успешен контакт</th><th>Последна неуспешна проверка</th><th>Грешка</th><th>Следващ автоматичен опит</th></tr></thead>
                     <tbody>
                         @if (_d.Sources.Count == 0) { <tr><td colspan="6" class="muted">Още няма проверки.</td></tr> }
@@ -279,7 +281,7 @@ else
 
         case "history":
             <div class="table-wrap">
-                <table class="grid">
+                <table class="grid cards-sm">
                     <thead><tr><th>№</th><th>Време</th><th>Лице</th><th>Действие</th><th>Обект</th><th>Подробности</th><th>Хеш</th></tr></thead>
                     <tbody>
                         @foreach (var j in _d.History)
@@ -306,7 +308,7 @@ else
             else
             {
                 <div class="table-wrap">
-                    <table class="grid" data-testid="nomenclature-datasets">
+                    <table class="grid cards-sm" data-testid="nomenclature-datasets">
                         <thead><tr><th>Вид</th><th>Версия</th><th>В сила</th><th class="num">Записи</th><th>Оригинал и SHA-256</th><th>Статус</th><th></th></tr></thead>
                         <tbody>
                             @foreach (var n in _nomenclatures)
@@ -608,7 +610,7 @@ else
     {
         if (rules.Count == 0) { <p class="muted">Няма.</p> return; }
         <div class="table-wrap" style="max-height:480px">
-            <table class="grid">
+            <table class="grid cards-sm">
                 <thead><tr><th>Код</th><th>v</th><th>Стойност</th><th>Период</th><th>Основание</th><th>Статус</th><th>Одобрено</th><th></th></tr></thead>
                 <tbody>
                     @foreach (var r in rules)

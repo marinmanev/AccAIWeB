@@ -1,8 +1,11 @@
-<div class="modal-backdrop" @onclick="Close">
-    <div class="modal @(Wide ? "wide" : "")" @onclick:stopPropagation="true" role="dialog" aria-modal="true">
+@* A dialog. On a phone it fills the screen, with the title and the buttons always visible while the content scrolls
+   between them (also when the on-screen keyboard is open). A tap outside the dialog does not close it, so an accidental
+   tap never throws away what was typed; it closes with its own buttons, ✕ or Escape. *@
+<div class="modal-backdrop">
+    <div class="modal @(Wide ? "wide" : "")" role="dialog" aria-modal="true" aria-labelledby="@_titleId" @onkeydown="OnKey">
         <header>
-            <h2>@Title</h2>
-            @if (OnClose.HasDelegate) { <button class="icon" @onclick="Close" aria-label="Затвори">✕</button> }
+            <h2 id="@_titleId">@Title</h2>
+            @if (OnClose.HasDelegate) { <button type="button" class="icon modal-close" @onclick="Close" aria-label="Затвори">✕</button> }
         </header>
         <div class="modal-body">@ChildContent</div>
         @if (Footer != null) { <footer>@Footer</footer> }
@@ -14,5 +17,7 @@
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public RenderFragment? Footer { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
+    private readonly string _titleId = "dlg-" + Guid.NewGuid().ToString("N")[..8];
     private Task Close() => OnClose.HasDelegate ? OnClose.InvokeAsync() : Task.CompletedTask;
+    private Task OnKey(KeyboardEventArgs e) => e.Key == "Escape" ? Close() : Task.CompletedTask;
 }

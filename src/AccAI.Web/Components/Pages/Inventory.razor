@@ -32,7 +32,7 @@
         </div>
     }
     <div class="table-wrap">
-        <table class="grid">
+        <table class="grid cards-sm">
             <thead><tr><th>Код</th><th>Артикул</th><th>Склад</th><th>Мярка</th><th class="num">Количество</th><th class="num">Ср. цена</th><th class="num">Стойност</th></tr></thead>
             <tbody>
                 @foreach (var r in _stock)
@@ -49,9 +49,9 @@
 }
 else if (_tab == 1)
 {
-    <div style="display:grid; grid-template-columns: 1fr 320px; gap:16px; align-items:start">
+    <div class="split narrow-side">
         <div class="table-wrap">
-            <table class="grid">
+            <table class="grid cards-sm">
                 <thead><tr><th>Код</th><th>Наименование</th><th>Вид</th><th>Мярка</th><th class="num">Цена</th></tr></thead>
                 <tbody>
                     @foreach (var i in _items)
@@ -63,7 +63,7 @@ else if (_tab == 1)
                 </tbody>
             </table>
         </div>
-        <div class="card">
+        <div class="card" data-edit-form>
             <h2 style="margin-top:0">@(_item.Id == 0 ? "Нов артикул" : "Редакция")</h2>
             <fieldset disabled="@(!S.CanEdit)" style="border:0;padding:0;margin:0">
                 <label>Код<input @bind="_item.Code" /></label>
@@ -83,10 +83,12 @@ else if (_tab == 1)
 }
 else
 {
-    <table class="grid" style="max-width:520px">
-        <thead><tr><th>Склад</th></tr></thead>
-        <tbody>@foreach (var w in _warehouses) { <tr><td>@w.Name</td></tr> }</tbody>
-    </table>
+    <div class="scroll-x">
+        <table class="grid cards-sm" style="max-width:520px">
+            <thead><tr><th>Склад</th></tr></thead>
+            <tbody>@foreach (var w in _warehouses) { <tr><td>@w.Name</td></tr> }</tbody>
+        </table>
+    </div>
     @if (S.CanEdit)
     {
         <div class="toolbar" style="margin-top:10px">

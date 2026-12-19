@@ -56,40 +56,42 @@
                     <span></span>
                     <label>Основание за 0% ДДС<input @bind="_doc.VatExemptionReason" /></label>
                 </div>
-                <table class="grid" style="margin-top:10px">
-                    <thead><tr><th style="width:150px">Артикул</th><th>Описание</th><th style="width:70px">Мярка</th><th class="num" style="width:95px">Количество</th>
-                        <th class="num" style="width:105px">Ед. цена</th><th class="num" style="width:80px">Отст. %</th><th style="width:75px">ДДС %</th><th style="width:190px">Основание за 9%</th><th style="width:200px">Сметка</th><th class="num">Стойност</th><th></th></tr></thead>
-                    <tbody>
-                        @foreach (var l in _lines)
-                        {
-                            <tr>
-                                <td><select @bind="l.ItemId" @bind:after="() => FillFromItem(l)"><option value="">—</option>@foreach (var i in _items) { <option value="@i.Id">@i.Code @i.Name</option> }</select></td>
-                                <td><input @bind="l.Description" /></td>
-                                <td><input @bind="l.Unit" /></td>
-                                <td><input type="number" step="0.001" class="right" @bind="l.Quantity" @bind:after="Recalculate" /></td>
-                                <td><input type="number" step="0.01" class="right" @bind="l.UnitPrice" @bind:after="Recalculate" /></td>
-                                <td><input type="number" step="0.01" class="right" @bind="l.DiscountPercent" @bind:after="Recalculate" /></td>
-                                <td><select @bind="l.VatRate" @bind:after="() => VatRateChanged(l)">@foreach (var r in DocumentValidator.AllowedVatRates) { <option value="@r">@r.ToString("0", Bg)</option> }</select></td>
-                                <td>
-                                    @if (l.VatRate == 9m)
-                                    {
-                                        <select @bind="l.ReducedVatCategory">
-                                            <option value="@ReducedVatCategory.None">— изберете основание —</option>
-                                            @foreach (var category in Enum.GetValues<ReducedVatCategory>().Where(x => x != ReducedVatCategory.None))
-                                            {
-                                                <option value="@category">@ReducedVatCategoryText(category)</option>
-                                            }
-                                        </select>
-                                    }
-                                    else { <span class="muted">—</span> }
-                                </td>
-                                <td><select @bind="l.AccountId"><option value="0">—</option>@foreach (var a in _usableAccounts) { <option value="@a.Id">@a</option> }</select></td>
-                                <td class="num">@Money(l.NetAmount)</td>
-                                <td>@if (_editable) { <button class="icon" title="Премахни" @onclick="() => { _lines.Remove(l); Recalculate(); }">✕</button> }</td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+                <div class="scroll-x">
+                    <table class="grid cards-sm" style="margin-top:10px">
+                        <thead><tr><th style="width:150px">Артикул</th><th>Описание</th><th style="width:70px">Мярка</th><th class="num" style="width:95px">Количество</th>
+                            <th class="num" style="width:105px">Ед. цена</th><th class="num" style="width:80px">Отст. %</th><th style="width:75px">ДДС %</th><th style="width:190px">Основание за 9%</th><th style="width:200px">Сметка</th><th class="num">Стойност</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var l in _lines)
+                            {
+                                <tr>
+                                    <td><select @bind="l.ItemId" @bind:after="() => FillFromItem(l)"><option value="">—</option>@foreach (var i in _items) { <option value="@i.Id">@i.Code @i.Name</option> }</select></td>
+                                    <td><input @bind="l.Description" /></td>
+                                    <td><input @bind="l.Unit" /></td>
+                                    <td><input type="number" step="0.001" class="right" @bind="l.Quantity" @bind:after="Recalculate" /></td>
+                                    <td><input type="number" step="0.01" class="right" @bind="l.UnitPrice" @bind:after="Recalculate" /></td>
+                                    <td><input type="number" step="0.01" class="right" @bind="l.DiscountPercent" @bind:after="Recalculate" /></td>
+                                    <td><select @bind="l.VatRate" @bind:after="() => VatRateChanged(l)">@foreach (var r in DocumentValidator.AllowedVatRates) { <option value="@r">@r.ToString("0", Bg)</option> }</select></td>
+                                    <td>
+                                        @if (l.VatRate == 9m)
+                                        {
+                                            <select @bind="l.ReducedVatCategory">
+                                                <option value="@ReducedVatCategory.None">— изберете основание —</option>
+                                                @foreach (var category in Enum.GetValues<ReducedVatCategory>().Where(x => x != ReducedVatCategory.None))
+                                                {
+                                                    <option value="@category">@ReducedVatCategoryText(category)</option>
+                                                }
+                                            </select>
+                                        }
+                                        else { <span class="muted">—</span> }
+                                    </td>
+                                    <td><select @bind="l.AccountId"><option value="0">—</option>@foreach (var a in _usableAccounts) { <option value="@a.Id">@a</option> }</select></td>
+                                    <td class="num">@Money(l.NetAmount)</td>
+                                    <td>@if (_editable) { <button class="icon" title="Премахни" @onclick="() => { _lines.Remove(l); Recalculate(); }">✕</button> }</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
                 @if (_editable) { <button style="margin-top:8px" @onclick="AddLine">+ Ред</button> }
             </fieldset>
             <p style="margin-top:12px"><b>Без ДДС @Money(_preview.NetAmount) · ДДС @Money(_preview.VatAmount) · Общо @Money(_preview.TotalAmount) @_doc.Currency</b></p>
