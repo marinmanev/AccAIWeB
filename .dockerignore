@@ -9,3 +9,7 @@
 tests
 docs/*
 !docs/assistant-knowledge
+.env
+**/node_modules
+*.whl
+deploy

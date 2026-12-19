@@ -33,18 +33,36 @@ lines. `.env` holds secrets: never commit it.
 
 ## 3. Start it
 
+There are two ways to run HTTPS. Pick one.
+
+**A. Everything in Docker (simplest).** Set `DOMAIN` in `.env` to your domain (for example `accai.example.bg`), then:
+
+```sh
+docker compose --profile https up -d --build
+docker compose ps          # db and web "healthy", caddy "running", after a minute
+```
+
+The `caddy` service gets and renews the Let's Encrypt certificate by itself and forwards to the app. Its settings
+are in `deploy/Caddyfile`. Skip step 4.
+
+**B. Your own HTTPS proxy on the server.** Leave `DOMAIN` empty and start only the app and the database:
+
 ```sh
 docker compose up -d --build
 docker compose ps          # both services "healthy" after a minute
 curl http://127.0.0.1:8080/health
 ```
 
-The database is created and migrated on first start. The app listens only on `127.0.0.1:8080`; the outside world
-reaches it through the HTTPS proxy in the next step.
+Then do step 4.
 
-## 4. HTTPS with Caddy
+Either way the database is created and migrated on first start, and the app itself listens only on
+`127.0.0.1:8080`.
 
-Caddy gets and renews the Let's Encrypt certificate by itself.
+## 4. HTTPS with Caddy on the server (only for option B)
+
+Caddy gets and renews the Let's Encrypt certificate by itself. Any other proxy (nginx, Traefik, the hosting
+provider's load balancer) works too, as long as it supports WebSockets and sends `X-Forwarded-For` and
+`X-Forwarded-Proto`.
 
 ```sh
 apt install -y caddy
@@ -61,14 +79,14 @@ systemctl reload caddy
 Open `https://your-domain.bg/account/signup` and register the first office.
 
 Keep ports 80 and 443 open and **nothing else** except SSH. The app trusts the `X-Forwarded-For` header for its
-sign-in limits, so it must only be reachable through Caddy.
+sign-in limits, so it must only be reachable through the proxy.
 
 ## 5. Backups
 
 Everything worth keeping is in two places:
 
 - the PostgreSQL database (all offices, companies and books);
-- the `keys` volume, which encrypts sign-in cookies and the offices' own AI keys. Without it, users have to sign in
+- the `accai_keys` volume, which encrypts sign-in cookies and the offices' own AI keys. Without it, users have to sign in
   again and offices have to re-enter their AI key; no accounting data is lost.
 
 A nightly dump, kept for 30 days:
@@ -90,6 +108,9 @@ chmod +x /etc/cron.daily/accai-backup
 Copy `/opt/accai-backups` off the server too (another provider's storage box or S3 bucket). A backup on the same
 disk doesn't survive losing the server.
 
+The volumes are always called `accai_db`, `accai_keys` and `accai_nap` (the Compose project is named `accai`),
+whatever folder the code is in.
+
 To restore: `gunzip -c accai-DATE.sql.gz | docker compose exec -T db psql -U accai accai` on an empty database.
 
 Each office can also download all its own data at any time (*Офис и потребители → Изтегли всички данни*): one
@@ -100,7 +121,7 @@ Each office can also download all its own data at any time (*Офис и пот�
 ```sh
 cd /opt/accai
 git pull
-docker compose up -d --build
+docker compose up -d --build        # add --profile https if you use option A
 ```
 
 Database migrations run by themselves when the new version starts. Take a backup first.
@@ -136,6 +157,19 @@ browser. Each office is limited to `Assistant__DailyMessagesPerOffice` messages 
 shared quota. An office that enters its own Anthropic key uses Claude instead, with no daily limit.
 Full guide: [AI_ASSISTANT_SETUP.md](../AI_ASSISTANT_SETUP.md).
 
+## Trying it on your own computer
+
+With Docker Desktop (Windows or Mac) or Docker on Linux, in the code's folder:
+
+```sh
+cp .env.example .env        # set POSTGRES_PASSWORD to anything
+docker compose up -d --build
+```
+
+Open `http://127.0.0.1:8080/account/signup`. To try the HTTPS setup too, run
+`docker compose --profile https up -d` with `DOMAIN` left empty and open `https://localhost`: Caddy uses a
+self-signed certificate, so the browser warns once. `docker compose down` stops it; add `-v` to delete the data.
+
 ## Settings
 
 All settings can be given in `.env` (see `docker-compose.yml`) or as environment variables with `__` between the
@@ -143,6 +177,7 @@ parts, for example `Assistant__DailyMessagesPerOffice=50`.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
+| `DOMAIN` (in `.env` only) | empty (`localhost`) | The address Caddy serves with the `https` profile |
 | `ConnectionStrings__AccAI` | set by compose | PostgreSQL connection |
 | `Database__Provider` | `Postgres` in the image | `Sqlite` for a single-file trial |
 | `SignUp__Enabled` | `true` | `false` closes public sign-up; existing offices keep working |
