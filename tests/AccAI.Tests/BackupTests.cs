@@ -52,9 +52,11 @@ public sealed class BackupTests : IDisposable
         {
             CompanyId = company.Id, FirstName = "Иван", MiddleName = "Петров", LastName = "Иванов", Egn = "7501020018", Position = "Счетоводител",
             StartDate = new DateOnly(2025, 1, 1), BaseSalary = 2000m,
+            MinimumInsurableIncomeOverride = TestDb.ManualMinimumInsurableIncome, MinimumInsurableIncomeSource = TestDb.ManualMinimumInsurableIncomeSource,
         });
         var run = await payroll.CalculateAsync(company.Id, 2026, 3);
         await payroll.PostAsync(run.Id);
+        await TestDb.AddTaxDifferencesAsync(db, company.Id);
         return company.Id;
     }
 
@@ -95,6 +97,25 @@ public sealed class BackupTests : IDisposable
         return string.Join("\n", lines);
     }
 
+    /// <summary>Each reversal with the description and year of the difference it reverses, to check links survive new ids.</summary>
+    private static string TaxDifferenceLinks(string path, int companyId)
+    {
+        using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = """
+            SELECT d.Description, d.OriginYear, d.Amount, r.Year, r.Amount FROM TaxDifferenceReversals r
+            JOIN TaxDifferences d ON d.Id = r.TaxDifferenceId
+            WHERE r.CompanyId = $id AND d.CompanyId = $id ORDER BY d.Description, r.Year
+            """;
+        cmd.Parameters.AddWithValue("$id", companyId);
+        using var r = cmd.ExecuteReader();
+        var lines = new List<string>();
+        while (r.Read()) lines.Add($"{r.GetValue(0)}|{r.GetValue(1)}|{r.GetValue(2)}|{r.GetValue(3)}|{r.GetValue(4)}");
+        Assert.NotEmpty(lines);
+        return string.Join("\n", lines);
+    }
+
     [Fact]
     public async Task CompanyExportAndImport()
     {
@@ -113,7 +134,7 @@ public sealed class BackupTests : IDisposable
         Assert.Equal(new DataTransfer.CompanyFileInfo("Алфа ЕООД", "121684727"), DataTransfer.ReadCompanyFile(file));
         var exported = Counts(file);
         Assert.Equal(1, exported["Companies"]);
-        foreach (var t in new[] { "Documents", "DocumentLines", "JournalEntries", "JournalLines", "Payments", "PaymentAllocations", "Employees", "PayrollRuns", "Payslips", "AuditLog" })
+        foreach (var t in new[] { "Documents", "DocumentLines", "JournalEntries", "JournalLines", "Payments", "PaymentAllocations", "Employees", "PayrollRuns", "Payslips", "AuditLog", "TaxDifferences", "TaxDifferenceReversals" })
             Assert.True(exported[t] > 0, t);
 
         // The other company's file holds none of Alfa's documents.
@@ -127,6 +148,7 @@ public sealed class BackupTests : IDisposable
         var imported = DataTransfer.ImportCompany(other, file);
         Assert.Equal(exported, Counts(other));
         Assert.Equal(Books(main, a), Books(other, imported));
+        Assert.Equal(TaxDifferenceLinks(main, a), TaxDifferenceLinks(other, imported));
 
         // Importing the same company again needs the replace option.
         var dup = Assert.Throws<ValidationFailedException>(() => DataTransfer.ImportCompany(other, file));

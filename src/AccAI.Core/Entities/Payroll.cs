@@ -27,6 +27,13 @@ public class Employee
     public int AnnualLeaveDays { get; set; } = 20;
     public string? Iban { get; set; }
     public string Address { get; set; } = "";
+    /// <summary>
+    /// Minimum monthly insurable income (МОД) for full time, entered by the accountant from the applicable appendix of the
+    /// State Social Security Budget Act for a period for which AccAI has no verified table. Used only when no table applies.
+    /// </summary>
+    public decimal? MinimumInsurableIncomeOverride { get; set; }
+    /// <summary>Where the manual МОД comes from: act, appendix, КИД row and qualification group.</summary>
+    public string? MinimumInsurableIncomeSource { get; set; }
 
     public string FullName => string.Join(" ", new[] { FirstName, MiddleName, LastName }.Where(s => !string.IsNullOrWhiteSpace(s)));
     public bool IsActiveOn(DateOnly d) => StartDate <= d && (EndDate is null || EndDate >= d);
@@ -44,6 +51,17 @@ public enum AbsenceType
     Maternity,
 }
 
+/// <summary>Reason for a sick-leave episode; the six-month service condition has statutory exceptions.</summary>
+public enum SickLeaveReason
+{
+    /// <summary>Общо заболяване – изисква се осигурителен стаж за общо заболяване и майчинство.</summary>
+    GeneralIllness,
+    /// <summary>Трудова злополука – изискването за шест месеца не се прилага.</summary>
+    WorkAccident,
+    /// <summary>Професионална болест – изискването за шест месеца не се прилага.</summary>
+    OccupationalDisease,
+}
+
 public class Absence
 {
     public int Id { get; set; }
@@ -52,6 +70,13 @@ public class Absence
     public AbsenceType Type { get; set; }
     public DateOnly From { get; set; }
     public DateOnly To { get; set; }
+    /// <summary>Applies only when Type is SickLeave.</summary>
+    public SickLeaveReason SickLeaveReason { get; set; } = SickLeaveReason.GeneralIllness;
+    /// <summary>
+    /// Verified full months of sickness-and-maternity insurance service as at the start of the
+    /// continuous sick-leave episode. Enter from the person's insurance record, not general work seniority.
+    /// </summary>
+    public decimal? SicknessInsuranceServiceMonthsAtStart { get; set; }
     public string? Note { get; set; }
 }
 
@@ -66,6 +91,11 @@ public class PayrollRun
     public int Month { get; set; }
     public PayrollStatus Status { get; set; }
     public int? JournalEntryId { get; set; }
+    /// <summary>
+    /// The normative parameters used for this calculation (JSON): period, rule codes, versions, values and source ids.
+    /// Written at calculation time and never recomputed when a rule changes later.
+    /// </summary>
+    public string? RegulatoryBasis { get; set; }
     public List<Payslip> Payslips { get; set; } = new();
 }
 
@@ -80,7 +110,7 @@ public class Payslip
     public int WorkingDays { get; set; }       // работни дни в месеца
     public int DaysWorked { get; set; }
     public int PaidLeaveDays { get; set; }
-    public int SickDaysEmployer { get; set; }  // first 3 days, paid by the employer
+    public int SickDaysEmployer { get; set; }  // first 2 working days per eligible incapacity episode
     public int SickDaysNoi { get; set; }       // paid by НОИ
     public int MaternityDays { get; set; }
     public int UnpaidDays { get; set; }

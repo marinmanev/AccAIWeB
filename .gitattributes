@@ -1,0 +1,3 @@
+# Official NAP files and the built-in schema must stay byte-identical (SHA-256 is checked by tests).
+docs/saft/official/** -text
+src/AccAI.Data/Saft/*.xsd -text

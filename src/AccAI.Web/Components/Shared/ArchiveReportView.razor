@@ -1,0 +1,43 @@
+@using AccAI.Data.Backup
+@* Content report of a verified archive: what it holds, its SHA-256 and how long it must be kept. *@
+<div class="archive-report">
+    <p class="small">SHA-256: <code>@Sha256</code> · @(Bytes / 1024) KB</p>
+    @if (Errors.Count > 0)
+    {
+        <div class="alert blocking">
+            <b>Архивът не е потвърден. Нищо не може да бъде изтрито.</b>
+            <ul>@foreach (var e in Errors) { <li>@e</li> }</ul>
+        </div>
+    }
+    <table class="grid">
+        <thead><tr><th>Фирма</th><th>ЕИК</th><th class="num">Записи</th><th>Съхранявай поне до</th></tr></thead>
+        <tbody>
+            @foreach (var c in Companies)
+            {
+                <tr>
+                    <td>@c.Name</td>
+                    <td>@c.Eik</td>
+                    <td class="num">@c.TotalRows</td>
+                    <td>
+                        @foreach (var r in c.Retention)
+                        {
+                            <div class="small">@r.Category (@r.Years г., @r.Rule.Article): @(r.KeepUntil is { } d ? d.ToString("dd.MM.yyyy") : "няма данни")</div>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <p class="muted small">
+        Изтриването от сървъра не прекратява задължението за съхранение. Пазете архива поне до посочените дати
+        (ведомости за заплати – @AccAI.Core.Archiving.RetentionRules.PayrollYears г., регистри и финансови отчети – @AccAI.Core.Archiving.RetentionRules.RegistersYears г.).
+        @AccAI.Core.Archiving.RetentionRules.Payroll.OpenQuestion
+    </p>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Sha256 { get; set; } = "";
+    [Parameter] public long Bytes { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<CompanyFileReport> Companies { get; set; } = [];
+    [Parameter] public IReadOnlyList<string> Errors { get; set; } = [];
+}

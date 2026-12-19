@@ -17,6 +17,21 @@ public sealed record D6Row(string Payment, decimal Amount);
 
 public sealed record LeaveBalanceRow(string Employee, int Entitlement, int Used, int Remaining);
 
+/// <summary>One employee's earnings in a preliminary (non-final) payroll; contributions, tax and net are not computed.</summary>
+public sealed record PreliminaryPayslip(int EmployeeId, string Employee, Payslip Earnings, bool SickPayNotComputed);
+
+/// <summary>
+/// A preliminary payroll: only what the confirmed normative data allows (working days, absences, base pay, seniority,
+/// leave pay, bonus, minimum wage check). It is never saved, cannot be posted and is not a payroll sheet.
+/// </summary>
+public sealed record PreliminaryPayroll(
+    int Year, int Month, IReadOnlyList<PreliminaryPayslip> Rows,
+    IReadOnlyList<string> NotComputed, IReadOnlyList<string> Warnings)
+{
+    public bool IsFinal => false;
+    public const string Label = "НЕОКОНЧАТЕЛНО – предварително изчисление";
+}
+
 public class PayrollService(AccAIDbContext db, LedgerService ledger)
 {
     // Employees
@@ -31,9 +46,14 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         if (!BulgarianIds.IsValidEgn(e.Egn)) errors.Add("Невалидно ЕГН.");
         if (e.BaseSalary <= 0) errors.Add("Въведете основна заплата.");
         if (e.HoursPerDay is < 1 or > 8) errors.Add("Работното време е от 1 до 8 часа на ден.");
-        var rates = PayrollRates.For(e.StartDate);
-        if (e.HoursPerDay == 8 && e.BaseSalary < rates.MinimumWage)
-            errors.Add($"Заплатата за пълно работно време не може да е под минималната ({rates.MinimumWage:N2}).");
+        errors.AddRange(MinimumWageErrors(e, e.StartDate, DateOnly.FromDateTime(DateTime.Today)));
+        if (e.MinimumInsurableIncomeOverride is { } mod)
+        {
+            if (mod <= 0) errors.Add("Минималният осигурителен доход трябва да е положителен.");
+            if (string.IsNullOrWhiteSpace(e.MinimumInsurableIncomeSource))
+                errors.Add("Посочете източника на минималния осигурителен доход (закон, приложение, ред по КИД, група).");
+        }
+        e.MinimumInsurableIncomeSource = string.IsNullOrWhiteSpace(e.MinimumInsurableIncomeSource) ? null : e.MinimumInsurableIncomeSource.Trim();
         if (e.ExperiencePercentPerYear < 0.6m) errors.Add("Процентът за трудов стаж е поне 0,6% на година.");
         if (e.AnnualLeaveDays < 20) errors.Add("Платеният годишен отпуск е поне 20 дни.");
         if (e.EndDate is { } end && end < e.StartDate) errors.Add("Датата на прекратяване е преди датата на постъпване.");
@@ -45,6 +65,40 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         if (e.Id == 0) db.Add(e); else db.Update(e);
         await db.SaveChangesAsync();
         return e;
+    }
+
+    /// <summary>
+    /// The full-time salary must not be below the minimum wage in force when the contract starts, nor below the one
+    /// in force today while the contract runs. Part-time pay is BaseSalary prorated by hours, so the same check applies.
+    /// </summary>
+    internal static List<string> MinimumWageErrors(Employee e, DateOnly start, DateOnly today)
+    {
+        var errors = new List<string>();
+        var dates = new List<DateOnly> { start };
+        if (today > start && e.IsActiveOn(today)) dates.Add(today);
+        foreach (var date in dates)
+        {
+            MinimumWage wage;
+            try { wage = MinimumWage.For(date); }
+            catch (RegulatoryDataMissingException ex)
+            {
+                // A contract starting in an unsupported period cannot be checked; today's date outside the table is not the user's fault.
+                if (date == start) errors.Add(ex.Message);
+                continue;
+            }
+            if (e.BaseSalary < wage.Monthly)
+                errors.Add($"Основната месечна заплата за пълно работно време ({e.BaseSalary:N2}) е под минималната работна заплата " +
+                           $"{wage.Monthly:N2} евро, в сила от {wage.ValidFrom:dd.MM.yyyy} г. ({wage.Source}). За непълно работно време " +
+                           "въведете заплатата за пълно време – AccAI я пропорционира по часове.");
+        }
+        return errors.Distinct().ToList();
+    }
+
+    /// <summary>Runs code that reads normative tables and turns a missing table into a message for the user.</summary>
+    private static T Normative<T>(Func<T> read)
+    {
+        try { return read(); }
+        catch (RegulatoryDataMissingException ex) { throw new ValidationFailedException(new[] { ex.Message }); }
     }
 
     // Absences
@@ -59,6 +113,38 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         var errors = new List<string>();
         if (a.EmployeeId == 0) errors.Add("Изберете служител.");
         if (a.To < a.From) errors.Add("Крайната дата е преди началната.");
+        if (a.Type == AbsenceType.SickLeave)
+        {
+            // Continuation certificates in an uninterrupted episode inherit the reason and the
+            // verified service basis from the first record; do not ask users to re-enter it.
+            var previousEpisode = await db.Set<Absence>()
+                .Where(x => x.EmployeeId == a.EmployeeId && x.Type == AbsenceType.SickLeave && x.Id != a.Id &&
+                            x.From < a.From && x.To.AddDays(1) >= a.From)
+                .OrderBy(x => x.From).FirstOrDefaultAsync();
+            if (previousEpisode is not null)
+            {
+                a.SickLeaveReason = previousEpisode.SickLeaveReason;
+                a.SicknessInsuranceServiceMonthsAtStart = previousEpisode.SicknessInsuranceServiceMonthsAtStart;
+            }
+
+            if (!Enum.IsDefined(typeof(SickLeaveReason), a.SickLeaveReason))
+                errors.Add("Изберете валидна причина за болничния.");
+            if (a.SicknessInsuranceServiceMonthsAtStart is < 0m or > 600m)
+                errors.Add("Осигурителният стаж за общо заболяване и майчинство трябва да е от 0 до 600 месеца.");
+            if (a.SickLeaveReason == SickLeaveReason.GeneralIllness && a.SicknessInsuranceServiceMonthsAtStart is null && a.EmployeeId != 0)
+            {
+                var employee = await db.Set<Employee>().SingleAsync(e => e.Id == a.EmployeeId);
+                var birthDate = BulgarianIds.BirthDateFromEgn(employee.Egn);
+                var isMinor = birthDate is { } dob && dob.AddYears(18) > a.From;
+                if (!isMinor)
+                    errors.Add("За болничен поради общо заболяване въведете потвърдения осигурителен стаж (включително пропорционалния стаж при непълно работно време) към началото на болничната поредица.");
+            }
+        }
+        else
+        {
+            a.SickLeaveReason = SickLeaveReason.GeneralIllness;
+            a.SicknessInsuranceServiceMonthsAtStart = null;
+        }
         if (await db.Set<Absence>().AnyAsync(x => x.Id != a.Id && x.EmployeeId == a.EmployeeId && x.From <= a.To && x.To >= a.From))
             errors.Add("Отсъствието се застъпва с друго отсъствие на служителя.");
         if (await IsMonthPostedAsync(a.EmployeeId, a.From, a.To))
@@ -134,28 +220,67 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
         var run = await RunAsync(companyId, year, month);
         if (run is { Status: PayrollStatus.Posted })
             throw new ValidationFailedException(new[] { "Заплатите за месеца са осчетоводени. Сторнирайте ги, за да ги преизчислите." });
-        if (run is null)
-        {
-            run = new PayrollRun { CompanyId = companyId, Year = year, Month = month };
-            db.Add(run);
-        }
-        // Keep bonuses typed on the previous draft unless new ones are given.
-        var keep = run.Payslips.ToDictionary(p => p.EmployeeId, p => p.Bonus);
-        db.RemoveRange(run.Payslips);
-        run.Payslips.Clear();
 
         var start = new DateOnly(year, month, 1);
         var end = start.AddMonths(1).AddDays(-1);
         var employees = await db.Set<Employee>()
             .Where(e => e.CompanyId == companyId && e.StartDate <= end && (e.EndDate == null || e.EndDate >= start)).ToListAsync();
-        // Sick leaves that started up to a month earlier still decide who pays their first three days.
+        // Load every earlier sick-leave certificate so a continuation cannot reset the employer-paid days.
+        // For all other absence types, only the current payroll period is needed.
         var absences = await db.Set<Absence>()
-            .Where(a => a.Employee!.CompanyId == companyId && a.From <= end && a.To >= start.AddMonths(-1)).ToListAsync();
+            .Where(a => a.Employee!.CompanyId == companyId && a.From <= end &&
+                        (a.To >= start || a.Type == AbsenceType.SickLeave))
+            .ToListAsync();
+
+        // Validate before mutating an existing draft. A failed eligibility check must not delete its payslips.
+        foreach (var e in employees)
+            ValidateSickLeaveEligibility(e, absences.Where(a => a.EmployeeId == e.Id).ToList(), start, end);
+
+        // Normative data for the period: rates, minimum wage and minimum insurable income. Nothing falls back to another year.
+        // The values come from the versioned rule store (approved, active versions for this period), backed by the
+        // verified static tables; the versions used are stored with the run.
+        var normative = new List<string>();
+        var engine = new AccAI.Data.Regulatory.RegulatoryRuleEngine(db);
+        AccAI.Data.Regulatory.ResolvedPayrollRates? resolved = null;
+        try { resolved = await engine.PayrollRatesForAsync(end); } catch (RegulatoryDataMissingException ex) { normative.Add(ex.Message); }
+        MinimumWage? wage = null;
+        try { wage = (await engine.MinimumWageForAsync(start)).Wage; } catch (RegulatoryDataMissingException ex) { normative.Add(ex.Message); }
+        foreach (var e in employees)
+        {
+            if (wage is not null && e.BaseSalary < wage.Monthly)
+                normative.Add($"{e.FullName}: основната заплата за пълно работно време {e.BaseSalary:N2} е под минималната работна заплата " +
+                              $"{wage.Monthly:N2} евро, в сила от {wage.ValidFrom:dd.MM.yyyy} г. Актуализирайте договора (допълнително споразумение).");
+            try
+            {
+                PayrollRates.MinimumInsurableIncomeFor(company.ActivityCode, e.NkpdCode, end, e.Position,
+                    e.MinimumInsurableIncomeOverride, e.MinimumInsurableIncomeSource, e.FullName);
+            }
+            catch (RegulatoryDataMissingException ex) { normative.Add(ex.Message); }
+        }
+        if (normative.Count > 0) throw new ValidationFailedException(normative.Distinct().ToList());
+
+        var history = await db.Set<PayrollRun>().Include(r => r.Payslips)
+            .Where(r => r.CompanyId == companyId && r.Status == PayrollStatus.Posted &&
+                        (r.Year < year || (r.Year == year && r.Month < month)))
+            .OrderBy(r => r.Year).ThenBy(r => r.Month).ToListAsync();
+
+        var keep = run?.Payslips.ToDictionary(p => p.EmployeeId, p => p.Bonus) ?? new Dictionary<int, decimal>();
+        if (run is null)
+        {
+            run = new PayrollRun { CompanyId = companyId, Year = year, Month = month };
+            db.Add(run);
+        }
+        run.RegulatoryBasis = resolved!.ToBasisJson(year, month);
+        db.RemoveRange(run.Payslips);
+        run.Payslips.Clear();
 
         foreach (var e in employees.OrderBy(e => e.LastName))
         {
             var bonus = bonuses?.GetValueOrDefault(e.Id) ?? keep.GetValueOrDefault(e.Id);
-            var slip = PayrollCalculator.Calculate(e, company, year, month, absences.Where(a => a.EmployeeId == e.Id), bonus);
+            var employeeAbsences = absences.Where(a => a.EmployeeId == e.Id).ToList();
+            var leaveBases = BuildPaidLeaveDailyBases(e, employeeAbsences, history, start, end);
+            var sickBases = BuildSickLeaveDailyBases(e, employeeAbsences, bonus, year, month);
+            var slip = PayrollCalculator.Calculate(e, company, year, month, employeeAbsences, bonus, leaveBases, sickBases, resolved!.Rates);
             slip.Employee = e;
             run.Payslips.Add(slip);
         }
@@ -164,11 +289,108 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
     }
 
     /// <summary>
+    /// Preliminary calculation for a month whose payroll cannot be calculated yet (for example 2027 before the
+    /// social security budget act is promulgated). Uses only confirmed data, writes nothing to the database and
+    /// never copies rates from another year. Contributions, insurable income, tax and net are listed as not computed.
+    /// </summary>
+    public async Task<PreliminaryPayroll> PreliminaryAsync(int companyId, int year, int month, IReadOnlyDictionary<int, decimal>? bonuses = null)
+    {
+        var start = new DateOnly(year, month, 1);
+        var end = start.AddMonths(1).AddDays(-1);
+        var employees = await db.Set<Employee>().AsNoTracking()
+            .Where(e => e.CompanyId == companyId && e.StartDate <= end && (e.EndDate == null || e.EndDate >= start)).ToListAsync();
+        var absences = await db.Set<Absence>().AsNoTracking()
+            .Where(a => a.Employee!.CompanyId == companyId && a.From <= end && (a.To >= start || a.Type == AbsenceType.SickLeave))
+            .ToListAsync();
+        var history = await db.Set<PayrollRun>().AsNoTracking().Include(r => r.Payslips)
+            .Where(r => r.CompanyId == companyId && r.Status == PayrollStatus.Posted &&
+                        (r.Year < year || (r.Year == year && r.Month < month)))
+            .OrderBy(r => r.Year).ThenBy(r => r.Month).ToListAsync();
+
+        var notComputed = new List<string>();
+        var warnings = new List<string>();
+        PayrollRates? rates = null;
+        try { rates = PayrollRates.For(end); }
+        catch (RegulatoryDataMissingException ex)
+        {
+            notComputed.Add("Осигурителен доход, осигуровки, ДДФЛ, нето и болничните за сметка на работодателя не са изчислени: " + ex.Message);
+        }
+        try
+        {
+            var wage = MinimumWage.For(start);
+            foreach (var e in employees.Where(e => e.BaseSalary < wage.Monthly))
+                warnings.Add($"{e.FullName}: основната заплата {e.BaseSalary:N2} е под минималната работна заплата {wage.Monthly:N2} евро от {wage.ValidFrom:dd.MM.yyyy} г.");
+        }
+        catch (RegulatoryDataMissingException ex) { notComputed.Add("Проверката за минимална работна заплата не е извършена: " + ex.Message); }
+
+        var rows = new List<PreliminaryPayslip>();
+        foreach (var e in employees.OrderBy(e => e.LastName))
+        {
+            var bonus = bonuses?.GetValueOrDefault(e.Id) ?? 0m;
+            var own = absences.Where(a => a.EmployeeId == e.Id).ToList();
+            var leaveBases = BuildPaidLeaveDailyBases(e, own, history, start, end);
+            var sickBases = BuildSickLeaveDailyBases(e, own, bonus, year, month);
+            var slip = PayrollCalculator.Earnings(e, year, month, own, bonus, leaveBases, sickBases, rates?.EmployerSickPayPercent);
+            rows.Add(new PreliminaryPayslip(e.Id, e.FullName, slip, rates is null && slip.SickDaysEmployer > 0));
+        }
+        return new PreliminaryPayroll(year, month, rows, notComputed, warnings);
+    }
+
+    /// <summary>
+    /// Requires verified insurance service for general-illness episodes. Six months are not required
+    /// for persons under 18 or for work accidents / occupational diseases.
+    /// </summary>
+    private static void ValidateSickLeaveEligibility(Employee employee, IReadOnlyCollection<Absence> absences, DateOnly monthStart, DateOnly monthEnd)
+    {
+        var errors = new List<string>();
+        var birthDate = BulgarianIds.BirthDateFromEgn(employee.Egn);
+        var isMinorAt = (DateOnly date) => birthDate is { } dob && dob.AddYears(18) > date;
+
+        foreach (var episode in PayrollCalculator.SickEpisodes(absences).Where(e => e.From <= monthEnd && e.To >= monthStart))
+        {
+            var first = absences.Where(a => a.Type == AbsenceType.SickLeave && a.From == episode.From)
+                .OrderBy(a => a.Id).FirstOrDefault();
+            if (first is null || first.SickLeaveReason != SickLeaveReason.GeneralIllness || isMinorAt(episode.From))
+                continue;
+
+            if (first.SicknessInsuranceServiceMonthsAtStart is null)
+            {
+                errors.Add($"{employee.FullName}: липсва потвърден осигурителен стаж за общо заболяване и майчинство към началото на болничния.");
+            }
+            else if (first.SicknessInsuranceServiceMonthsAtStart < 6)
+            {
+                errors.Add($"{employee.FullName}: стажът за общо заболяване и майчинство е под 6 месеца. Автоматичното третиране на дните и придобиване на право в хода на болничния не се поддържат; проверете осигурителната история и коригирайте данните преди изчисление.");
+            }
+        }
+
+        if (errors.Count > 0) throw new ValidationFailedException(errors);
+    }
+
+    private async Task EnsureSickLeaveEligibilityAsync(int companyId, int year, int month)
+    {
+        var start = new DateOnly(year, month, 1);
+        var end = start.AddMonths(1).AddDays(-1);
+        var employees = await db.Set<Employee>()
+            .Where(e => e.CompanyId == companyId && e.StartDate <= end && (e.EndDate == null || e.EndDate >= start))
+            .ToListAsync();
+        var absences = await db.Set<Absence>()
+            .Where(a => a.Employee!.CompanyId == companyId && a.From <= end &&
+                        (a.To >= start || a.Type == AbsenceType.SickLeave))
+            .ToListAsync();
+        foreach (var employee in employees)
+            ValidateSickLeaveEligibility(employee, absences.Where(a => a.EmployeeId == employee.Id).ToList(), start, end);
+    }
+
+    /// <summary>
     /// Posts the month: Dt 604 / Ct 421 gross; Dt 421 / Ct 4611, 4612, 4613, 454 for the employees' contributions and tax;
     /// Dt 605 / Ct 4611, 4612, 4613 for the employer's contributions.
     /// </summary>
     public async Task<PayrollRun> PostAsync(int runId)
     {
+        var period = await db.Set<PayrollRun>().Where(r => r.Id == runId)
+            .Select(r => new { r.CompanyId, r.Year, r.Month }).SingleAsync();
+        await EnsureUnpaidLeaveHealthDataAsync(period.CompanyId, period.Year, period.Month);
+        await EnsureSickLeaveEligibilityAsync(period.CompanyId, period.Year, period.Month);
         await using var tx = await db.Database.BeginTransactionAsync();
         var run = await db.Set<PayrollRun>().Include(r => r.Payslips).SingleAsync(r => r.Id == runId);
         if (run.Status == PayrollStatus.Posted) throw new ValidationFailedException(new[] { "Заплатите вече са осчетоводени." });
@@ -227,8 +449,125 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
 
     // Declarations
 
+    private Dictionary<DateOnly, decimal> BuildPaidLeaveDailyBases(
+        Employee employee, IReadOnlyCollection<Absence> absences, IReadOnlyCollection<PayrollRun> history,
+        DateOnly monthStart, DateOnly monthEnd)
+    {
+        var result = new Dictionary<DateOnly, decimal>();
+        var currentWorkingDays = WorkCalendar.WorkingDays(monthStart.Year, monthStart.Month).Count;
+        if (currentWorkingDays == 0) return result;
+
+        foreach (var absence in absences.Where(a => a.Type == AbsenceType.PaidLeave && a.From <= monthEnd && a.To >= monthStart))
+        {
+            // The leave basis is fixed by the last qualifying month before the leave episode began.
+            var leaveStartMonth = new DateOnly(absence.From.Year, absence.From.Month, 1);
+            var baseRun = history.Where(r => new DateOnly(r.Year, r.Month, 1) < leaveStartMonth)
+                .OrderByDescending(r => r.Year).ThenByDescending(r => r.Month)
+                .SelectMany(r => r.Payslips.Where(p => p.EmployeeId == employee.Id && p.DaysWorked >= 10 && p.WorkingDays > 0)
+                    .Select(p => (Run: r, Slip: p)))
+                .FirstOrDefault();
+
+            decimal dailyBasis;
+            if (baseRun.Slip is { } prior)
+            {
+                // NСОРЗ art. 17–18: gross remuneration in the last qualifying prior month,
+                // divided by actual worked days, then adjusted by the base/current working-day ratio.
+                var baseGross = prior.BasePay + prior.ExperiencePay + prior.LeavePay + prior.Bonus;
+                var average = baseGross / prior.DaysWorked;
+                dailyBasis = average * prior.WorkingDays / currentWorkingDays;
+            }
+            else
+            {
+                // No qualifying archived payroll exists (new employee or imported history absent):
+                // use the agreed monthly salary and permanent seniority supplement as a transparent fallback.
+                var exp = Math.Floor(PayrollCalculator.ExperienceYears(employee, monthEnd)) * employee.ExperiencePercentPerYear;
+                dailyBasis = employee.BaseSalary * employee.HoursPerDay / 8m / currentWorkingDays * (1 + exp / 100m);
+            }
+
+            var from = absence.From < monthStart ? monthStart : absence.From;
+            var to = absence.To > monthEnd ? monthEnd : absence.To;
+            for (var day = from; day <= to; day = day.AddDays(1))
+                if (WorkCalendar.IsWorkingDay(day)) result[day] = dailyBasis;
+        }
+        return result;
+    }
+
+    private static Dictionary<DateOnly, decimal> BuildSickLeaveDailyBases(
+        Employee employee, IReadOnlyCollection<Absence> absences, decimal bonus, int year, int month)
+    {
+        var result = new Dictionary<DateOnly, decimal>();
+        var workingDays = WorkCalendar.WorkingDays(year, month);
+        if (workingDays.Count == 0) return result;
+        var monthEnd = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
+        var experience = Math.Floor(PayrollCalculator.ExperienceYears(employee, monthEnd)) * employee.ExperiencePercentPerYear;
+        // The entity currently stores only fixed salary, seniority and an insurable monthly bonus.
+        // Distribute the known gross monthly components over the month's working days; richer variable
+        // remuneration types require their own payroll components and supporting source records.
+        var daily = employee.BaseSalary * employee.HoursPerDay / 8m / workingDays.Count * (1 + experience / 100m) +
+                    bonus / workingDays.Count;
+        var monthStart = new DateOnly(year, month, 1);
+        foreach (var episode in PayrollCalculator.SickEpisodes(absences))
+        {
+            var paidDaysRemaining = 2;
+            var through = episode.To < monthEnd ? episode.To : monthEnd;
+            for (var day = episode.From; day <= through && paidDaysRemaining > 0; day = day.AddDays(1))
+            {
+                if (!WorkCalendar.IsWorkingDay(day)) continue;
+                if (day >= monthStart) result[day] = daily;
+                paidDaysRemaining--;
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Counts unpaid-leave working days in the calendar year through the selected month.
+    /// Up to 30 are reported as counted towards service; the remainder are reported separately.
+    /// </summary>
+    public async Task<(int Counted, int NotCounted)> UnpaidLeaveDaysForMonthAsync(int employeeId, int year, int month)
+    {
+        var monthStart = new DateOnly(year, month, 1);
+        var monthEnd = monthStart.AddMonths(1).AddDays(-1);
+        var yearStart = new DateOnly(year, 1, 1);
+        var unpaid = await db.Set<Absence>()
+            .Where(a => a.EmployeeId == employeeId && a.Type == AbsenceType.UnpaidLeave &&
+                        a.From <= monthEnd && a.To >= yearStart)
+            .ToListAsync();
+        var before = new HashSet<DateOnly>();
+        var current = new HashSet<DateOnly>();
+        foreach (var a in unpaid)
+        {
+            var from = a.From < yearStart ? yearStart : a.From;
+            var to = a.To > monthEnd ? monthEnd : a.To;
+            for (var day = from; day <= to; day = day.AddDays(1))
+            {
+                if (!WorkCalendar.IsWorkingDay(day)) continue;
+                if (day < monthStart) before.Add(day);
+                else current.Add(day);
+            }
+        }
+        var counted = Math.Min(current.Count, Math.Max(0, 30 - before.Count));
+        return (counted, current.Count - counted);
+    }
+
+    private async Task EnsureUnpaidLeaveHealthDataAsync(int companyId, int year, int month)
+    {
+        var start = new DateOnly(year, month, 1);
+        var end = start.AddMonths(1).AddDays(-1);
+        var hasUnpaid = await db.Set<Absence>().AnyAsync(a =>
+            a.Employee!.CompanyId == companyId && a.Type == AbsenceType.UnpaidLeave &&
+            a.From <= end && a.To >= start);
+        if (hasUnpaid)
+            throw new ValidationFailedException(new[]
+            {
+                "Декларация обр. 1/6 е блокирана: за неплатения отпуск липсват данни дали служителят е осигурен на друго основание и кой дължи здравната вноска. Не подавайте декларация с нулева или непроверена здравна вноска."
+            });
+    }
+
     public async Task<List<D1Row>> D1Async(int companyId, int year, int month)
     {
+        await EnsureUnpaidLeaveHealthDataAsync(companyId, year, month);
+        await EnsureSickLeaveEligibilityAsync(companyId, year, month);
         var run = await RunAsync(companyId, year, month) ?? throw new ValidationFailedException(new[] { "Няма изчислени заплати за месеца." });
         return run.Payslips.OrderBy(p => p.Employee!.LastName).Select(p =>
         {
@@ -262,6 +601,8 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
     public async Task<byte[]> D1FileAsync(int companyId, int year, int month)
     {
         var company = await db.Companies.SingleAsync(c => c.Id == companyId);
+        await EnsureUnpaidLeaveHealthDataAsync(companyId, year, month);
+        await EnsureSickLeaveEligibilityAsync(companyId, year, month);
         var run = await RunAsync(companyId, year, month) ?? throw new ValidationFailedException(new[] { "Няма изчислени заплати за месеца." });
 
         var errors = new List<string>();
@@ -274,7 +615,12 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
 
         var monthStart = new DateOnly(year, month, 1);
         var monthEnd = monthStart.AddMonths(1).AddDays(-1);
-        var rates = PayrollRates.For(monthStart);
+        PayrollRates rates;
+        try { rates = (await new AccAI.Data.Regulatory.RegulatoryRuleEngine(db).PayrollRatesForAsync(monthEnd)).Rates; }
+        catch (RegulatoryDataMissingException ex) { throw new ValidationFailedException(new[] { ex.Message }); }
+        var unpaidByEmployee = new Dictionary<int, (int Counted, int NotCounted)>();
+        foreach (var p in run.Payslips)
+            unpaidByEmployee[p.EmployeeId] = await UnpaidLeaveDaysForMonthAsync(p.EmployeeId, year, month);
         var records = run.Payslips.OrderBy(p => p.Employee!.LastName).Select(p =>
         {
             var e = p.Employee!;
@@ -282,10 +628,11 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
             var first = e.StartDate > monthStart ? e.StartDate.Day : 1;
             var last = e.EndDate is { } end && end < monthEnd ? end.Day : monthEnd.Day;
             var initials = string.Concat(new[] { e.FirstName, e.MiddleName }.Where(x => x.Length > 0).Select(x => x[0]));
+            var unpaid = unpaidByEmployee[e.Id];
             return new D1Record(month, year, company.Eik, e.Egn, e.LastName, initials, InsuredType: 1,
                 first, last,
                 DaysWithContributions: p.DaysWorked + p.PaidLeaveDays, DaysSick: p.SickDaysNoi, DaysChildCare: p.MaternityDays,
-                DaysWithoutContributions: 0, DaysUnpaidLeaveCounted: p.UnpaidDays, DaysSickEmployer: p.SickDaysEmployer,
+                DaysWithoutContributions: unpaid.NotCounted, DaysUnpaidLeaveCounted: unpaid.Counted, DaysSickEmployer: p.SickDaysEmployer,
                 StatutoryHours: 8, DailyHours: e.HoursPerDay,
                 HoursWorked: (p.DaysWorked + p.PaidLeaveDays) * e.HoursPerDay, OvertimeHours: 0,
                 QualificationGroup: e.NkpdCode[0] - '0', company.ActivityCode, company.MainActivityNumber,

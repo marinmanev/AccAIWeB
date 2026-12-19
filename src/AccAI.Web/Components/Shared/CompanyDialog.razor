@@ -1,3 +1,4 @@
+@using AccAI.Data.Saft
 @inherits AppPage
 
 <Modal Title="@(DialogMode == Mode.New ? "Нова фирма" : "Данни за фирмата")" OnClose="OnClose">
@@ -25,6 +26,21 @@
             <label>Пореден номер на основната дейност (2 цифри, обр. 1)<input @bind="_c.MainActivityNumber" maxlength="2" /></label>
             <label>Вноска за ТЗПБ, %<input type="number" step="0.1" @bind="_c.AccidentRate" /></label>
         </div>
+        @if (DialogMode == Mode.Edit)
+        {
+            <details>
+                <summary>SAF-T: собственост и група</summary>
+                <p class="muted small">По Приложение № 2 на НАП (Structure Definition 1.0.3, S.O.1–S.O.11). При код 3 или 4 попълнете крайното предприятие майка – българско (наименование и ЕИК) или чуждестранно (кирилица, латиница, държава); празната част се подава като „00“. При код 1, 2 или 5 AccAI подава „00“ в S.O.8–S.O.11. За тези кодове Приложение № 2 не казва какво се подава в наименованието (БГ) (S.O.7): въведете го сами – статус NeedsNRAClarification.</p>
+                <div class="form-grid">
+                    <label>IsPartOfGroup<select @bind="_c.SaftOwnershipCode"><option value="">– изберете –</option>@foreach (var (k, v) in SaftOwnershipRules.Codes) { <option value="@k">@k – @v</option> }</select></label>
+                    <label>Крайно предприятие майка – наименование (БГ)<input @bind="_c.SaftUltimateOwnerNameBg" /></label>
+                    <label>Крайно предприятие майка – ЕИК<input @bind="_c.SaftUltimateOwnerUic" /></label>
+                    <label>Чуждестранно предприятие майка (кирилица)<input @bind="_c.SaftUltimateOwnerNameForeignCyrillic" /></label>
+                    <label>Чуждестранно предприятие майка (латиница)<input @bind="_c.SaftUltimateOwnerNameForeignLatin" /></label>
+                    <label>Държава (ISO код)<input @bind="_c.SaftUltimateOwnerCountry" maxlength="2" /></label>
+                </div>
+            </details>
+        }
     </ChildContent>
     <Footer>
         <button class="primary" disabled="@Busy" @onclick="SaveAsync">@(DialogMode == Mode.New ? "Създай" : "Запиши")</button>
@@ -54,6 +70,9 @@
                 PostCode = c.PostCode, Address = c.Address, Iban = c.Iban, Manager = c.Manager, VatSubmitterEgn = c.VatSubmitterEgn,
                 VatSubmitterName = c.VatSubmitterName, VatSubmitterIsManager = c.VatSubmitterIsManager, ActivityCode = c.ActivityCode,
                 MainActivityNumber = c.MainActivityNumber, AccidentRate = c.AccidentRate,
+                SaftOwnershipCode = c.SaftOwnershipCode, SaftUltimateOwnerNameBg = c.SaftUltimateOwnerNameBg,
+                SaftUltimateOwnerUic = c.SaftUltimateOwnerUic, SaftUltimateOwnerNameForeignCyrillic = c.SaftUltimateOwnerNameForeignCyrillic,
+                SaftUltimateOwnerNameForeignLatin = c.SaftUltimateOwnerNameForeignLatin, SaftUltimateOwnerCountry = c.SaftUltimateOwnerCountry,
             };
         }
         return Task.CompletedTask;

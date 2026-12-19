@@ -8,6 +8,14 @@ public static class WorkCalendar
         (1, 1), (3, 3), (5, 1), (5, 6), (5, 24), (9, 6), (9, 22), (12, 24), (12, 25), (12, 26),
     };
 
+    // One-off non-working days declared by the Council of Ministers for the euro changeover.
+    // They are not annual statutory holidays and must not be repeated in later years.
+    private static readonly DateOnly[] OneOffNonWorkingDays =
+    {
+        new(2025, 12, 31),
+        new(2026, 1, 2),
+    };
+
     /// <summary>Orthodox Easter Sunday (Julian computus, shifted to the Gregorian calendar; valid 1900-2099).</summary>
     public static DateOnly OrthodoxEaster(int year)
     {
@@ -21,7 +29,7 @@ public static class WorkCalendar
 
     public static HashSet<DateOnly> Holidays(int year)
     {
-        var days = new HashSet<DateOnly>();
+        var days = new HashSet<DateOnly>(OneOffNonWorkingDays.Where(d => d.Year == year));
         var easter = OrthodoxEaster(year);
         // Good Friday to Easter Monday.
         for (int i = -2; i <= 1; i++) days.Add(easter.AddDays(i));

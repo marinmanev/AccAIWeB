@@ -26,9 +26,14 @@
             <button disabled="@(_run is not { Status: PayrollStatus.Draft } || Busy)" @onclick="PostAsync">Осчетоводи</button>
             <button disabled="@(!posted || Busy)" @onclick="UnpostAsync">Сторнирай</button>
         }
+        @if (!RatesConfirmed())
+        {
+            <button disabled="@Busy" @onclick="PreliminaryAsync">Предварително изчисление</button>
+        }
         <button disabled="@(_run == null)" @onclick="ExcelAsync">Експорт в Excel</button>
         <span class="muted">@(_run is null ? "Не е изчислена." : posted ? "Осчетоводена." : "Чернова: проверете и осчетоводете.")</span>
     </div>
+    <p class="muted small" data-testid="payroll-normative">@NormativeText()</p>
     <div class="table-wrap">
         <table class="grid">
             <thead><tr><th>Служител</th><th class="num">Раб. дни</th><th class="num">Отраб.</th><th class="num">Отпуск</th><th class="num">Болничен</th><th class="num">Основна</th><th class="num">Стаж</th>
@@ -47,6 +52,32 @@
         </table>
     </div>
     @if (!posted && S.CanEdit && _run != null) { <p class="muted small">След промяна на бонус натиснете „Изчисли“ отново.</p> }
+    @if (_preliminary is { } pre && pre.Year == _year && pre.Month == _month)
+    {
+        <section class="card" style="margin-top:16px" data-testid="payroll-preliminary">
+            <h3>@AccAI.Data.Services.PreliminaryPayroll.Label · @pre.Month.ToString("00").@pre.Year</h3>
+            <div class="alert warn">
+                Това не е ведомост: не се записва, не се осчетоводява и не се подава. Изчислени са само сумите, за които има потвърдени нормативни параметри.
+                <ul>@foreach (var n in pre.NotComputed) { <li>@n</li> }</ul>
+            </div>
+            @foreach (var w in pre.Warnings) { <p class="alert warn">@w</p> }
+            <div class="table-wrap">
+                <table class="grid">
+                    <thead><tr><th>Служител</th><th class="num">Раб. дни</th><th class="num">Отраб.</th><th class="num">Отпуск</th><th class="num">Болничен</th><th class="num">Основна</th><th class="num">Стаж</th><th class="num">Отпуск сума</th><th class="num">Бруто (предварително)</th></tr></thead>
+                    <tbody>
+                        @foreach (var r in pre.Rows)
+                        {
+                            var x = r.Earnings;
+                            <tr><td>@r.Employee</td><td class="num">@x.WorkingDays</td><td class="num">@x.DaysWorked</td><td class="num">@x.PaidLeaveDays</td><td class="num">@x.SickDaysEmployer</td>
+                                <td class="num">@Money(x.BasePay)</td><td class="num">@Money(x.ExperiencePay)</td><td class="num">@Money(x.LeavePay)</td>
+                                <td class="num">@Money(x.Gross)@(r.SickPayNotComputed ? " *" : "")</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (pre.Rows.Any(r => r.SickPayNotComputed)) { <p class="muted small">* Без болничните за сметка на работодателя: процентът е от неприетите параметри за периода.</p> }
+        </section>
+    }
 }
 else if (_tab == 1)
 {
@@ -59,7 +90,7 @@ else if (_tab == 1)
     }
     <div class="table-wrap">
         <table class="grid">
-            <thead><tr><th>Име</th><th>ЕГН</th><th>Длъжност</th><th>От</th><th>До</th><th class="num">Заплата</th></tr></thead>
+            <thead><tr><th>Име</th><th>ЕГН</th><th>Длъжност</th><th>От</th><th>До</th><th class="num">Заплата при 8 ч.</th></tr></thead>
             <tbody>
                 @foreach (var e in _employees)
                 {
@@ -79,18 +110,35 @@ else if (_tab == 2)
             <label>Вид<select @bind="_absType">@foreach (var t in Enum.GetValues<AbsenceType>()) { <option value="@t">@AbsenceText(t)</option> }</select></label>
             <label>От<input type="date" @bind="_absFrom" /></label>
             <label>До<input type="date" @bind="_absTo" /></label>
+            @if (_absType == AbsenceType.SickLeave)
+            {
+                <label>Причина за болничния
+                    <select @bind="_sickLeaveReason">
+                        @foreach (var reason in Enum.GetValues<SickLeaveReason>()) { <option value="@reason">@SickLeaveReasonText(reason)</option> }
+                    </select>
+                </label>
+                @if (_sickLeaveReason == SickLeaveReason.GeneralIllness)
+                {
+                    <label>Осигурителен стаж към началото (месеци)
+                        <input type="number" min="0" max="600" step="0.01" @bind="_sicknessInsuranceMonthsAtStart" />
+                    </label>
+                    <span class="muted small">Въведете потвърдените месеци осигурителен стаж за общо заболяване и майчинство от справката в НОИ. Общият трудов стаж не е равнозначен.</span>
+                }
+            }
             <button class="primary" disabled="@Busy" @onclick="AddAbsenceAsync">Добави</button>
             <button disabled="@(_selectedAbsence == null || Busy)" @onclick="DeleteAbsenceAsync">Изтрий избраното</button>
         </div>
     }
     <div style="display:grid; grid-template-columns: 2fr 1fr; gap:16px; align-items:start">
         <table class="grid">
-            <thead><tr><th>Служител</th><th>Вид</th><th>От</th><th>До</th></tr></thead>
+            <thead><tr><th>Служител</th><th>Вид</th><th>Причина / стаж</th><th>От</th><th>До</th></tr></thead>
             <tbody>
                 @foreach (var a in _absences)
                 {
                     <tr class="clickable @(a == _selectedAbsence ? "selected" : "")" @onclick="() => _selectedAbsence = a">
-                        <td>@a.Employee?.FullName</td><td>@AbsenceText(a.Type)</td><td>@Date(a.From)</td><td>@Date(a.To)</td></tr>
+                        <td>@a.Employee?.FullName</td><td>@AbsenceText(a.Type)</td>
+                        <td>@(a.Type == AbsenceType.SickLeave ? $"{SickLeaveReasonText(a.SickLeaveReason)} · {(a.SicknessInsuranceServiceMonthsAtStart?.ToString() ?? "няма данни")} м." : "—")</td>
+                        <td>@Date(a.From)</td><td>@Date(a.To)</td></tr>
                 }
             </tbody>
         </table>
@@ -148,14 +196,17 @@ else
                 <span></span>
                 <label>Длъжност<input @bind="_employee.Position" /></label>
                 <label>Код по НКПД<input @bind="_employee.NkpdCode" maxlength="8" /></label>
-                <label>Основна заплата (бруто)<input type="number" step="0.01" @bind="_employee.BaseSalary" /></label>
+                <label>Основна заплата за 8 ч. (бруто)<input type="number" step="0.01" @bind="_employee.BaseSalary" /></label>
                 <label>Дата на постъпване<input type="date" @bind="_employee.StartDate" /></label>
                 <label>Дата на прекратяване<input type="date" @bind="_employee.EndDate" /></label>
                 <label>Часове на ден<input type="number" min="1" max="8" @bind="_employee.HoursPerDay" /></label>
                 <label>Стаж преди (години)<input type="number" step="0.1" @bind="_employee.PriorExperienceYears" /></label>
                 <label>% за година стаж<input type="number" step="0.1" @bind="_employee.ExperiencePercentPerYear" /></label>
                 <label>Дни отпуск<input type="number" @bind="_employee.AnnualLeaveDays" /></label>
+                <label>Мин. осигурителен доход (ръчно, само без таблица)<input type="number" step="0.01" @bind="_employee.MinimumInsurableIncomeOverride" /></label>
+                <label>Източник на МОД (закон, приложение, КИД, група)<input @bind="_employee.MinimumInsurableIncomeSource" /></label>
             </div>
+            <p class="muted small">AccAI има проверена таблица на минималните осигурителни доходи само за 01.08–31.12.2026 г. (приложение № 1А към ЗБДОО 2026). За другите периоди въведете МОД за дейността и квалификационната група на служителя с източника; без него ведомостта не се изчислява.</p>
         </ChildContent>
         <Footer>
             <button class="primary" disabled="@Busy" @onclick="SaveEmployeeAsync">Запиши</button>
@@ -178,6 +229,8 @@ else
     private List<D6Row> _d6 = [];
     private int _absEmployee;
     private AbsenceType _absType = AbsenceType.PaidLeave;
+    private SickLeaveReason _sickLeaveReason = SickLeaveReason.GeneralIllness;
+    private decimal? _sicknessInsuranceMonthsAtStart;
     private DateOnly _absFrom = DateOnly.FromDateTime(DateTime.Today), _absTo = DateOnly.FromDateTime(DateTime.Today);
 
     public static string AbsenceText(AbsenceType t) => t switch
@@ -188,13 +241,44 @@ else
         _ => "Майчинство / отглеждане на дете",
     };
 
+    public static string SickLeaveReasonText(SickLeaveReason reason) => reason switch
+    {
+        SickLeaveReason.GeneralIllness => "Общо заболяване",
+        SickLeaveReason.WorkAccident => "Трудова злополука",
+        SickLeaveReason.OccupationalDisease => "Професионална болест",
+        _ => "Неизвестна причина",
+    };
+
     private static Employee CopyEmployee(Employee e) => new()
     {
         Id = e.Id, CompanyId = e.CompanyId, FirstName = e.FirstName, MiddleName = e.MiddleName, LastName = e.LastName, Egn = e.Egn, Position = e.Position,
         NkpdCode = e.NkpdCode, ContractNumber = e.ContractNumber, StartDate = e.StartDate, EndDate = e.EndDate, BaseSalary = e.BaseSalary,
         HoursPerDay = e.HoursPerDay, PriorExperienceYears = e.PriorExperienceYears, ExperiencePercentPerYear = e.ExperiencePercentPerYear,
         AnnualLeaveDays = e.AnnualLeaveDays, Iban = e.Iban, Address = e.Address,
+        MinimumInsurableIncomeOverride = e.MinimumInsurableIncomeOverride, MinimumInsurableIncomeSource = e.MinimumInsurableIncomeSource,
     };
+
+    /// <summary>Which verified normative period the selected month uses, or why it cannot be calculated.</summary>
+    private string NormativeText()
+    {
+        if (_year < 2000 || _month is < 1 or > 12) return "";
+        var start = new DateOnly(_year, _month, 1);
+        var end = start.AddMonths(1).AddDays(-1);
+        var parts = new List<string>();
+        try
+        {
+            var r = AccAI.Core.Payroll.PayrollRates.For(end);
+            parts.Add($"Осигурителни ставки и максимален осигурителен доход {r.MaxInsurableIncome:N2} € – в сила {r.ValidFrom:dd.MM.yyyy}–{r.ValidTo:dd.MM.yyyy} ({r.Source}).");
+        }
+        catch (AccAI.Core.Payroll.RegulatoryDataMissingException ex) { parts.Add("Блокиращо: " + ex.Message); }
+        try
+        {
+            var w = AccAI.Core.Payroll.MinimumWage.For(start);
+            parts.Add($"Минимална работна заплата {w.Monthly:N2} € от {w.ValidFrom:dd.MM.yyyy} ({w.Source}).");
+        }
+        catch (AccAI.Core.Payroll.RegulatoryDataMissingException ex) { parts.Add("Блокиращо: " + ex.Message); }
+        return string.Join(" ", parts);
+    }
 
     protected override async Task LoadAsync()
     {
@@ -213,6 +297,21 @@ else
             _d6 = await S.Run(s => s.Payroll.D6Async(c, y, m));
         }
         else { _d1 = []; _d6 = []; }
+    }
+
+    private AccAI.Data.Services.PreliminaryPayroll? _preliminary;
+
+    private bool RatesConfirmed()
+    {
+        if (_year < 2000 || _month is < 1 or > 12) return true;
+        try { AccAI.Core.Payroll.PayrollRates.For(new DateOnly(_year, _month, 1).AddMonths(1).AddDays(-1)); return true; }
+        catch (AccAI.Core.Payroll.RegulatoryDataMissingException) { return false; }
+    }
+
+    private async Task PreliminaryAsync()
+    {
+        var (y, m) = (_year, _month);
+        await TryAsync(async () => { _preliminary = await S.Run(s => s.Payroll.PreliminaryAsync(S.CompanyId, y, m)); });
     }
 
     private async Task CalculateAsync()
@@ -292,7 +391,12 @@ else
 
     private async Task AddAbsenceAsync()
     {
-        var a = new Absence { EmployeeId = _absEmployee, Type = _absType, From = _absFrom, To = _absTo };
+        var a = new Absence
+        {
+            EmployeeId = _absEmployee, Type = _absType, From = _absFrom, To = _absTo,
+            SickLeaveReason = _sickLeaveReason,
+            SicknessInsuranceServiceMonthsAtStart = _sicknessInsuranceMonthsAtStart,
+        };
         if (await TryAsync(async () => { S.RequireEdit(); await S.Run(s => s.Payroll.SaveAbsenceAsync(a)); }, "Отсъствието е добавено.")) await LoadAsync();
     }
 

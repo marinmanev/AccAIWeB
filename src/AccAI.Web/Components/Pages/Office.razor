@@ -82,10 +82,39 @@ else
         <p>Изтегля всичко, което пазим за офиса: всяка фирма като файл .accai (отваря се и в настолната програма), потребителите (без пароли) и дневника на промените.</p>
         <button disabled="@Busy" @onclick="ExportAsync">Изтегли всички данни (ZIP)</button>
 
+        <h3 style="margin-top:24px">Възстановяване на фирми от архив на офис</h3>
+        <p>Качете ZIP, изтеглен от тази страница. Архивът се проверява изцяло (контролни суми и всеки файл на фирма); ако някоя фирма вече е в офиса, нищо не се възстановява. Потребителите не се възстановяват, защото архивът не съдържа пароли.</p>
+        <label class="button">Избери архив (ZIP)
+            <InputFile accept=".zip" OnChange="RestoreAsync" style="display:none" />
+        </label>
+
         <h3 style="margin-top:24px">Закриване на офиса</h3>
-        <p>Изтрива окончателно офиса, всички фирми, потребители и дневника. Преди това ZIP с всички данни се изтегля автоматично.</p>
-        <label>За потвърждение напишете името на офиса<input @bind="_confirmName" @bind:event="oninput" /></label>
-        <button class="danger" disabled="@(Busy || _confirmName.Trim() != S.Office!.Name)" @onclick="CloseOfficeAsync">Изтегли данните и закрий офиса</button>
+        <p>Изтрива окончателно офиса, всички фирми, потребители и дневника. Възможно е само с проверен архив, на три стъпки:</p>
+        <ol>
+            <li>Подгответе и изтеглете архив. Сървърът проверява ZIP файла, контролните суми и броя записи на всяка фирма.</li>
+            <li>Качете обратно изтегления файл, за да потвърдите, че е запазен при вас.</li>
+            <li>Потвърдете съхранението и напишете името на офиса.</li>
+        </ol>
+        <button disabled="@Busy" @onclick="PrepareCloseArchiveAsync">1. Подготви и изтегли архив</button>
+        @if (_closeReport != null)
+        {
+            <ArchiveReportView Sha256="@_closeReport.Sha256" Bytes="@_closeReport.Bytes" Errors="@_closeReport.Errors"
+                               Companies="@_closeReport.Companies.Select(c => c.Report).ToList()" />
+            <p class="small">Потребители: @_closeReport.Users · записи в дневника: @_closeReport.AuditRows</p>
+        }
+        @if (_closeReport?.IsValid == true)
+        {
+            <label class="button">2. Качи запазения архив
+                <InputFile accept=".zip" OnChange="UploadCloseArchiveAsync" style="display:none" />
+            </label>
+        }
+        @if (_closeUploaded != null)
+        {
+            <p class="notice">Каченият файл е същият като подготвения архив (SHA-256 съвпада).</p>
+            <label class="check"><input type="checkbox" @bind="_closeStored" /> Потвърждавам, че архивът е съхранен на сигурно място и ще бъде пазен поне до посочените срокове.</label>
+            <label>За потвърждение напишете името на офиса<input @bind="_confirmName" @bind:event="oninput" /></label>
+            <button class="danger" disabled="@(Busy || !_closeStored || _confirmName.Trim() != S.Office!.Name)" @onclick="CloseOfficeAsync">3. Закрий офиса</button>
+        }
     </div>
 
     @if (_form != null)
@@ -238,19 +267,70 @@ else
         await DownloadAsync(ZipName, await ZipAsync(), "application/zip");
     });
 
-    private async Task CloseOfficeAsync()
+    private const long MaxArchive = 500L * 1024 * 1024;
+    private OfficeArchiveReport? _closeReport;
+    private byte[]? _closeUploaded;
+    private bool _closeStored;
+
+    private static async Task<byte[]> ReadUploadAsync(IBrowserFile file)
     {
-        if (!await ConfirmAsync($"Офисът „{S.Office!.Name}“ и всички негови данни ще бъдат изтрити окончателно. Продължаване?")) return;
+        if (file.Size > MaxArchive) throw new ValidationFailedException([$"Файлът е по-голям от {MaxArchive / 1024 / 1024} MB."]);
+        using var ms = new MemoryStream();
+        await file.OpenReadStream(MaxArchive).CopyToAsync(ms);
+        return ms.ToArray();
+    }
+
+    private async Task PrepareCloseArchiveAsync() => await TryAsync(async () =>
+    {
+        S.RequireAdmin();
+        _closeReport = null;
+        _closeUploaded = null;
+        _closeStored = false;
+        var zip = await ZipAsync();
+        _closeReport = await S.Run(s => OfficeTransfer.VerifyAsync(s.Db, zip));
+        if (!_closeReport.IsValid) throw new ValidationFailedException(["Архивът не премина проверката и не е изтеглен."]);
+        await DownloadAsync(ZipName, zip, "application/zip");
+        Log.LogInformation("Office {OfficeId} archive {Sha256} prepared by {User}", S.OfficeId, _closeReport.Sha256, S.UserName);
+    });
+
+    private async Task UploadCloseArchiveAsync(InputFileChangeEventArgs e) => await TryAsync(async () =>
+    {
+        S.RequireAdmin();
+        _closeUploaded = null;
+        var bytes = await ReadUploadAsync(e.File);
+        if (_closeReport == null || CompanyTransfer.Sha256(bytes) != _closeReport.Sha256)
+            throw new ValidationFailedException(["Каченият файл не е подготвеният архив. Качете изтегления ZIP без промени."]);
+        _closeUploaded = bytes;
+    });
+
+    private async Task RestoreAsync(InputFileChangeEventArgs e)
+    {
+        List<int>? ids = null;
         if (await TryAsync(async () =>
             {
                 S.RequireAdmin();
-                await DownloadAsync(ZipName, await ZipAsync(), "application/zip");
-                await S.Run(s => OfficeTransfer.DeleteAsync(s.Db));
-                Log.LogInformation("Office {OfficeId} was closed by {User}", S.OfficeId, S.UserName);
+                var bytes = await ReadUploadAsync(e.File);
+                ids = await S.Run(s => OfficeTransfer.RestoreCompaniesAsync(s.Db, bytes));
+                await S.ReloadCompaniesAsync(ids.Count > 0 ? ids[0] : (int?)null);
+                Log.LogInformation("Office {OfficeId}: {Count} companies restored from archive by {User}", S.OfficeId, ids.Count, S.UserName);
+            }))
+            Notice = $"Възстановени фирми: {ids!.Count}.";
+    }
+
+    private async Task CloseOfficeAsync()
+    {
+        if (_closeUploaded == null || !_closeStored) return;
+        if (!await ConfirmAsync($"Офисът „{S.Office!.Name}“ и всички негови данни ще бъдат изтрити окончателно. Продължаване?")) return;
+        var archive = _closeUploaded;
+        if (await TryAsync(async () =>
+            {
+                S.RequireAdmin();
+                // The server verifies the archive again against the data as it is at this moment.
+                var report = await S.Run(s => OfficeTransfer.DeleteAsync(s.Db, archive));
+                Log.LogInformation("Office {OfficeId} was closed by {User}; archive {Sha256}, {Companies} companies",
+                    S.OfficeId, S.UserName, report.Sha256, report.Companies.Count);
             }))
         {
-            // Give the browser a moment to save the file before the page goes away.
-            await Task.Delay(1500);
             Nav.NavigateTo("/account/signout", forceLoad: true);
         }
     }

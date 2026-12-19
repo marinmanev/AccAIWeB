@@ -1,5 +1,6 @@
 using AccAI.Core.Documents;
 using AccAI.Core.Entities;
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 
 namespace AccAI.Data.Services;
@@ -32,7 +33,7 @@ public class DocumentService(AccAIDbContext db, LedgerService ledger)
     /// </summary>
     public async Task<Document> PostAsync(int documentId)
     {
-        await using var tx = await db.Database.BeginTransactionAsync();
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         var doc = await GetAsync(documentId);
         if (doc.Status != DocumentStatus.Draft) throw new ValidationFailedException(new[] { "Документът вече е осчетоводен." });
         var company = await db.Companies.SingleAsync(c => c.Id == doc.CompanyId);
