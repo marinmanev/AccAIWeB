@@ -1,0 +1,147 @@
+#cloud-config
+# AccAI Web appliance: Debian 13, PostgreSQL, the app as a systemd service behind Caddy, nightly backups.
+# vm/build-vm.ps1 fills in __PASSWORD_HASH__ and puts this file, with the app, on the VM's seed CD.
+hostname: accai
+fqdn: accai.local
+manage_etc_hosts: true
+timezone: Europe/Sofia
+
+users:
+  - name: admin
+    gecos: AccAI administrator
+    groups: [sudo]
+    shell: /bin/bash
+    lock_passwd: false
+    passwd: "__PASSWORD_HASH__"
+ssh_pwauth: true
+
+package_update: true
+packages:
+  - postgresql
+  - caddy
+  - open-vm-tools
+  - avahi-daemon
+  - libicu76
+  - fontconfig
+  - fonts-dejavu-core
+  - unattended-upgrades
+
+write_files:
+  - path: /etc/accai/accai.env
+    permissions: "0640"
+    content: |
+      ASPNETCORE_URLS=http://127.0.0.1:8080
+      ASPNETCORE_ENVIRONMENT=Production
+      Database__Provider=Postgres
+      # Local socket, peer authentication: the "accai" system user is the "accai" database role. No password.
+      ConnectionStrings__AccAI=Host=/var/run/postgresql;Database=accai;Username=accai
+      DataProtection__KeysPath=/var/lib/accai/keys
+      Saft__SchemaFolder=/var/lib/accai/nap
+      SignUp__Enabled=true
+      # Optional server Anthropic key for offices without their own; restart after changing: systemctl restart accai-web
+      Assistant__ApiKey=
+      Assistant__DailyMessagesPerOffice=30
+      Legal__Operator=
+      Legal__Email=
+      Legal__Address=
+      Legal__Hosting=
+
+  - path: /etc/systemd/system/accai-web.service
+    content: |
+      [Unit]
+      Description=AccAI Web
+      After=network-online.target postgresql.service
+      Wants=network-online.target
+      Requires=postgresql.service
+
+      [Service]
+      User=accai
+      Group=accai
+      WorkingDirectory=/opt/accai/app
+      EnvironmentFile=/etc/accai/accai.env
+      ExecStart=/opt/accai/app/AccAI.Web
+      Restart=always
+      RestartSec=5
+      NoNewPrivileges=true
+      PrivateTmp=true
+      ProtectSystem=strict
+      ProtectHome=true
+      ReadWritePaths=/var/lib/accai
+
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /usr/local/sbin/accai-backup
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # Nightly: the database as SQL and the cookie/AI-key folder, kept 30 days in /var/backups/accai.
+      set -euo pipefail
+      d=/var/backups/accai
+      stamp=$(date +%F)
+      mkdir -p "$d"
+      chmod 700 "$d"
+      runuser -u accai -- pg_dump accai | gzip > "$d/accai-$stamp.sql.gz.part"
+      mv "$d/accai-$stamp.sql.gz.part" "$d/accai-$stamp.sql.gz"
+      tar czf "$d/keys-$stamp.tgz" -C /var/lib/accai keys
+      find "$d" -type f -mtime +30 -delete
+      echo "AccAI backup written: $d/accai-$stamp.sql.gz"
+
+  - path: /etc/systemd/system/accai-backup.service
+    content: |
+      [Unit]
+      Description=AccAI nightly backup
+      Requires=postgresql.service
+      After=postgresql.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/accai-backup
+
+  - path: /etc/systemd/system/accai-backup.timer
+    content: |
+      [Unit]
+      Description=AccAI nightly backup at 02:30 (or at next boot if the VM was off)
+
+      [Timer]
+      OnCalendar=*-*-* 02:30
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+
+  # Deferred: written after the packages are installed, so Caddy's own default file does not win.
+  - path: /etc/caddy/Caddyfile
+    defer: true
+    content: |
+      # Plain HTTP inside the VM. On a server with a domain, replace ":80" with "your-domain.bg" for automatic HTTPS.
+      :80 {
+          encode gzip
+          reverse_proxy 127.0.0.1:8080
+      }
+
+  - path: /etc/issue
+    defer: true
+    content: |
+
+      AccAI Web  -  open  http://\4/  in your browser (or http://accai.local/)
+      Sign in here as "admin".  Backups: /var/backups/accai
+
+runcmd:
+  # If the network was not ready for "packages" above, keep trying here (about 5 minutes).
+  - [sh, -c, "for i in $(seq 1 30); do apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o Dpkg::Options::=--force-confold postgresql caddy open-vm-tools avahi-daemon libicu76 fontconfig fonts-dejavu-core unattended-upgrades && break; sleep 10; done"]
+  - [sh, -c, "id accai || useradd --system --home-dir /var/lib/accai --shell /usr/sbin/nologin accai"]
+  - mkdir -p /opt/accai /var/lib/accai/keys /var/lib/accai/nap /mnt/seed
+  - mount -o ro LABEL=cidata /mnt/seed
+  - tar xzf /mnt/seed/accai-web.tar.gz -C /opt/accai
+  - umount /mnt/seed
+  - chmod +x /opt/accai/app/AccAI.Web
+  - chown -R accai:accai /var/lib/accai
+  - chgrp accai /etc/accai/accai.env
+  - [sh, -c, "runuser -u postgres -- psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='accai'\" | grep -q 1 || runuser -u postgres -- createuser accai"]
+  - [sh, -c, "runuser -u postgres -- psql -tAc \"SELECT 1 FROM pg_database WHERE datname='accai'\" | grep -q 1 || runuser -u postgres -- createdb -O accai accai"]
+  - systemctl daemon-reload
+  - systemctl enable --now accai-web.service accai-backup.timer
+  - systemctl restart caddy
+  # __RELEASE_RUNCMD__
+  - systemctl restart getty@tty1

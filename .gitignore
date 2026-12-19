@@ -11,3 +11,4 @@ keys/
 accai-web.db*
 
 .env
+vm/out/
