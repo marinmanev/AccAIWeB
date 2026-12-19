@@ -130,7 +130,7 @@ public class SaftTests
     }
 
     /// <summary>A sale, a purchase and a payment in March 2026, so every list the schema requires has at least one entry.</summary>
-    private static async Task<Document> AddMonthAsync(TestDb t)
+    internal static async Task<Document> AddMonthAsync(TestDb t)
     {
         var customer = await t.AddContactAsync();
         var supplier = await t.AddContactAsync("Доставчик ООД", "200000002");
@@ -171,15 +171,12 @@ public class SaftTests
     /// <summary>Ownership data as an accountant would enter it for a company owned by a Bulgarian holding.</summary>
     internal static void SetOwnership(Company c)
     {
-        c.SaftOwnershipCode = 2;
+        c.SaftOwnershipCode = 3; // part of a local group
         c.SaftUltimateOwnerNameBg = "Холдинг АД";
         c.SaftUltimateOwnerUic = "831641791";
-        c.SaftUltimateOwnerNameForeignCyrillic = "-";
-        c.SaftUltimateOwnerNameForeignLatin = "-";
-        c.SaftUltimateOwnerCountry = "BG";
     }
 
-    private static async Task<TestDb> ReadyCompanyAsync()
+    internal static async Task<TestDb> ReadyCompanyAsync()
     {
         var t = await TestDb.CreateAsync();
         t.Company.Manager = "Иван Петров";
@@ -205,9 +202,13 @@ public class SaftTests
         var errs = SaftExporter.Validate(xml);
         Assert.True(errs.Count == 0, string.Join("\n", errs));
         var ownership = XDocument.Load(new MemoryStream(xml)).Descendants(N + "Ownership").Single();
-        Assert.Equal("2", ownership.Element(N + "IsPartOfGroup")!.Value);
+        Assert.Equal("3", ownership.Element(N + "IsPartOfGroup")!.Value);
         Assert.Equal("Холдинг АД", ownership.Element(N + "UltimateOwnerNameCyrillicBG")!.Value);
         Assert.Equal("831641791", ownership.Element(N + "UltimateOwnerUICBG")!.Value);
+        // One Bulgarian parent: the foreign elements get "00" (Приложение № 2, S.O.7).
+        Assert.Equal("00", ownership.Element(N + "UltimateOwnerNameCyrillicForeign")!.Value);
+        Assert.Equal("00", ownership.Element(N + "UltimateOwnerNameLatinForeign")!.Value);
+        Assert.Equal("00", ownership.Element(N + "CountryForeign")!.Value);
         Assert.DoesNotContain(t.Company.Name, ownership.ToString());
         Assert.DoesNotContain(t.Company.Eik, ownership.ToString());
     }

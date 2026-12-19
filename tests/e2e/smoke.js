@@ -113,6 +113,13 @@ const problems = [];
     await page.click('a[href="/saft"]');
     await page.waitForTimeout(800);
     await page.screenshot({ path: '/tmp/shots/saft_before.png' });
+    const v = await page.locator('[data-testid=saft-schema-version]').innerText();
+    if (!v.includes('1.0.3')) throw new Error('schema version: ' + v);
+    await page.fill('[data-testid=saft-submission-date]', '2026-10-31');
+    await page.locator('[data-testid=saft-submission-date]').blur();
+    await page.waitForFunction(() => document.querySelector('[data-testid=saft-schema-version]').innerText.includes('1.0.2'));
+    if (!(await page.locator('[data-testid=saft-schema-verified]').innerText()).includes('SHA-256')) throw new Error('no sha note');
+    await blazorError();
   });
   await step('tax difference register', async () => {
     await page.click('a[href="/closing"]');

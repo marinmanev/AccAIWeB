@@ -10,7 +10,7 @@
     <span class="muted small">SHA-256: @info.Sha256</span></p>
 @if (!info.UserLoaded)
 {
-    <p class="muted small">Контролната сума на вграденото копие не е сверена с файла на сайта на НАП. За сигурност изтеглете официалната схема и я заредете; AccAI ще покаже дали съвпада.</p>
+    <p class="muted small" data-testid="saft-schema-verified">Вграденото копие е идентично (SHA-256) с BG_SAFT_Schema_V_1.0.3.xsd от официалния архив SAFT_BG_Schema_V_1.0.3.rar на НАП (Приложение № 1 към Заповед № З-ЦУ-30-1797/13.10.2026), изтеглен на 19.12.2026. Ако НАП публикува нова версия, заредете я тук.</p>
 }
 else if (!info.MatchesBuiltIn)
 {
@@ -18,9 +18,11 @@ else if (!info.MatchesBuiltIn)
 }
 <p><a href="@NapSchemaStore.OfficialPage" target="_blank" rel="noopener">Страницата на НАП за SAF-T</a></p>
 <h2>2. Месечен файл</h2>
+<p class="muted small" data-testid="saft-schema-version">Файлът се проверява спрямо схемата, действаща на датата на подаване (не на отчетния период; коригиращ файл също): за @_submission.ToString("dd.MM.yyyy") това е версия <b>@SaftSchemaVersions.For(_submission).Version</b>. Приложение № 3 (Format Reporting) остава версия @SaftSchemaVersions.FormatReportingVersion.</p>
 <div class="toolbar">
     <label>Месец<select @bind="_month">@for (var m = 1; m <= 12; m++) { <option value="@m">@m.ToString("00")</option> }</select></label>
     <label>Година<input type="number" @bind="_year" style="width:90px" /></label>
+    <label>Дата на подаване<input type="date" @bind="_submission" data-testid="saft-submission-date" /></label>
     <button class="primary" disabled="@Busy" @onclick="ExportAsync">Създай и провери SAF-T файл</button>
 </div>
 @if (_result != null)
@@ -30,6 +32,7 @@ else if (!info.MatchesBuiltIn)
 
 @code {
     private int _month = DateTime.Today.AddMonths(-1).Month, _year = DateTime.Today.AddMonths(-1).Year;
+    private DateOnly _submission = DateOnly.FromDateTime(DateTime.Today);
     private string? _result;
     private List<string> _errors = [];
     private SaftMonthActivity _activity;
@@ -51,7 +54,7 @@ else if (!info.MatchesBuiltIn)
     private async Task ExportAsync()
     {
         var company = S.Company!;
-        var (y, m) = (_year, _month);
+        var (y, m, submission) = (_year, _month, _submission);
         byte[]? xml = null;
         _result = null;
         if (!await TryAsync(async () =>
@@ -60,7 +63,7 @@ else if (!info.MatchesBuiltIn)
                 if (missing.Count > 0) throw new ValidationFailedException([$"Попълнете в „Данни за фирмата“: {string.Join(", ", missing)}."]);
                 _activity = await S.Run(s => new SaftExporter(s.Db).ActivityAsync(company.Id, y, m));
                 xml = await S.Run(s => new SaftExporter(s.Db).MonthlyAsync(company.Id, y, m));
-                _errors = SaftExporter.Validate(xml);
+                _errors = SaftExporter.Validate(xml, submission);
             })) return;
         if (SaftOpenQuestions.Assess(_activity, _errors) == SaftFileStatus.NeedsNRAClarification)
         {

@@ -30,12 +30,8 @@ public class SaftExporter(AccAIDbContext db)
         var missing = new List<string>();
         if (string.IsNullOrWhiteSpace(c.Iban)) missing.Add("IBAN на фирмата");
         if (string.IsNullOrWhiteSpace(c.City)) missing.Add("град");
-        if (string.IsNullOrWhiteSpace(c.Manager)) missing.Add("МОЛ");
-        if (c.SaftOwnershipCode is null) missing.Add("SAF-T: код за принадлежност към група (IsPartOfGroup)");
-        if (string.IsNullOrWhiteSpace(c.SaftUltimateOwnerNameBg) || string.IsNullOrWhiteSpace(c.SaftUltimateOwnerUic) ||
-            string.IsNullOrWhiteSpace(c.SaftUltimateOwnerNameForeignCyrillic) || string.IsNullOrWhiteSpace(c.SaftUltimateOwnerNameForeignLatin) ||
-            string.IsNullOrWhiteSpace(c.SaftUltimateOwnerCountry))
-            missing.Add("SAF-T: данни за крайното предприятие майка (попълват се според описанието на структурата на НАП)");
+        // МОЛ is no longer required: S.CI.1 ContactPerson is Optional from 1.0.3 (Приложение № 2, Hist, item 10).
+        missing.AddRange(SaftOwnershipRules.Problems(c));
         return missing;
     }
 
@@ -130,11 +126,25 @@ public class SaftExporter(AccAIDbContext db)
         return ms.ToArray();
     }
 
-    /// <summary>Validates a file against NAP's schema: the one the user loaded, or the built-in copy. Returns the problems found, or none.</summary>
-    public static List<string> Validate(byte[] xml)
+    /// <summary>Validates a file for submission today. See <see cref="Validate(byte[], DateOnly)"/>.</summary>
+    public static List<string> Validate(byte[] xml) => Validate(xml, DateOnly.FromDateTime(DateTime.Today));
+
+    /// <summary>
+    /// Validates a file against the schema version in force on the submission date (not the reporting period; a corrective
+    /// file is checked against the schema current when it is submitted). Returns the problems found, or none. When AccAI has
+    /// no official file for that version, this is reported as a problem instead of checking against another version.
+    /// </summary>
+    public static List<string> Validate(byte[] xml, DateOnly submissionDate)
     {
         var errors = new List<string>();
-        var set = NapSchemaStore.SchemaSet();
+        var version = SaftSchemaVersions.For(submissionDate);
+        var set = NapSchemaStore.SchemaSet(version.Version);
+        if (set is null)
+        {
+            errors.Add($"За подаване на {submissionDate:dd.MM.yyyy} се изисква схема {version.Version}, а AccAI няма официалния файл за нея. " +
+                       "Заредете официалната схема от сайта на НАП; файлът не е проверен спрямо друга версия.");
+            return errors;
+        }
         // Warnings are reported too: an element the schema does not know (e.g. a wrong namespace) is only a warning
         // for XmlReader, and such a file would otherwise pass as valid.
         var settings = new XmlReaderSettings
@@ -183,11 +193,16 @@ public class SaftExporter(AccAIDbContext db)
         Text("Name", Clip(c.Name, 70, "-"));
         Address("Address", c.Address, c.City, c.PostCode, "BG");
         Open("Contact");
-        Open("ContactPerson");
-        var (first, last) = SplitName(c.Manager);
-        Text("FirstName", first);
-        Text("LastName", last);
-        Close();
+        // S.CI.1 ContactPerson is Optional from 1.0.3; an optional element without data is not submitted
+        // (Приложение № 3, Format Reporting 1.0.1), so it is written only when the МОЛ is known.
+        if (!string.IsNullOrWhiteSpace(c.Manager))
+        {
+            Open("ContactPerson");
+            var (first, last) = SplitName(c.Manager);
+            Text("FirstName", first);
+            Text("LastName", last);
+            Close();
+        }
         Close();
         Open("TaxRegistration");
         Text("TaxRegistrationNumber", Clip(c.Eik, 35, NoParty));
@@ -203,13 +218,15 @@ public class SaftExporter(AccAIDbContext db)
         // and ЕИК are never written as the ultimate parent: that would be a false statement without a legal basis.
         if (MissingCompanyData(c).Any(m => m.StartsWith("SAF-T")))
             throw new ValidationFailedException(new[] { "Попълнете данните за собственост и група за SAF-T в „Данни за фирмата“." });
+        // Values and "00" placeholders follow Приложение № 2, rows S.O.1–S.O.11 (see SaftOwnershipRules).
+        var o = SaftOwnershipRules.Values(c);
         Open("Ownership");
-        Text("IsPartOfGroup", c.SaftOwnershipCode!.Value.ToString(Inv));
-        Text("UltimateOwnerNameCyrillicBG", Clip(c.SaftUltimateOwnerNameBg, 70, "-"));
-        Text("UltimateOwnerUICBG", Clip(c.SaftUltimateOwnerUic, 35, NoParty));
-        Text("UltimateOwnerNameCyrillicForeign", Clip(c.SaftUltimateOwnerNameForeignCyrillic, 70, "-"));
-        Text("UltimateOwnerNameLatinForeign", Clip(c.SaftUltimateOwnerNameForeignLatin, 70, "-"));
-        Text("CountryForeign", c.SaftUltimateOwnerCountry!);
+        Text("IsPartOfGroup", o.Code.ToString(Inv));
+        Text("UltimateOwnerNameCyrillicBG", Clip(o.UltimateOwnerNameCyrillicBG, 70));
+        Text("UltimateOwnerUICBG", Clip(o.UltimateOwnerUICBG, 35));
+        Text("UltimateOwnerNameCyrillicForeign", Clip(o.UltimateOwnerNameCyrillicForeign, 70));
+        Text("UltimateOwnerNameLatinForeign", Clip(o.UltimateOwnerNameLatinForeign, 70));
+        Text("CountryForeign", o.CountryForeign);
         Close();
 
         Text("DefaultCurrencyCode", _currency);

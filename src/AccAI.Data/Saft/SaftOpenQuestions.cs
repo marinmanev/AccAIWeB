@@ -30,21 +30,22 @@ public static class SaftOpenQuestions
 {
     private static readonly DateOnly Checked = new(2026, 12, 19);
 
-    private const string Xsd = "BG_SAFT_Schema_V_1.0.3.xsd (вградено копие, SHA-256 " + NapSchemaStore.BuiltInSha256 + ")";
+    private const string Xsd = "BG_SAFT_Schema_V_1.0.3.xsd (вграденото копие съвпада с официалния файл, SHA-256 " + NapSchemaStore.BuiltInSha256 + ")";
 
     public static readonly RegulatoryQuestion Ownership = new(
         "SAFT_OWNERSHIP",
-        "SAF-T: IsPartOfGroup, UltimateOwner и действителни собственици",
+        "SAF-T: UltimateOwnerNameCyrillicBG (S.O.7) при IsPartOfGroup 1, 2 или 5",
         RegulatoryQuestionStatus.NeedsNRAClarification,
-        "В XSD 1.0.3 елементът Header/Ownership е задължителен. IsPartOfGroup е задължителен и допуска само стойностите 1, 2, 3, 4 и 5 " +
-        "(xs:enumeration). Петте елемента UltimateOwnerNameCyrillicBG, UltimateOwnerUICBG, UltimateOwnerNameCyrillicForeign, " +
-        "UltimateOwnerNameLatinForeign и CountryForeign също са задължителни (minOccurs по подразбиране 1). Елементите BeneficialOwner* " +
-        "са незадължителни (minOccurs=0). Значението на всеки код и кога се попълват UltimateOwner и BeneficialOwner са описани в " +
-        "Приложение № 2 (SAF-T_BG_Structure_Definition 1.0.3). Приложението не можа да бъде изтеглено от nra.bg в тази среда.",
-        "AccAI не предлага стойност по подразбиране и не показва значения на кодовете. Файлът не се създава, докато счетоводителят " +
-        "не въведе кода и данните за собственост сам, по Приложение № 2. Фирмата никога не се записва като собственик на собствената си група. " +
-        "BeneficialOwner* не се попълват.",
-        Xsd + "; Приложение № 2 – непрочетено",
+        "Приложение № 2 (SAF-T_BG_Structure_Definition_V_1.0.3.xlsx, лист „5. Structures“, S.O.1–S.O.11) определя кодовете 1–5 и правилото: " +
+        "при код 3 или 4 S.O.8–S.O.11 са задължителни, като при едно крайно предприятие майка се попълва българската или чуждестранната " +
+        "част, а другата получава „00“; при код 1, 2 или 5 в S.O.8–S.O.11 се подава „00“. Тези правила са внедрени (SaftOwnershipRules). " +
+        "Неясно остава само S.O.7 UltimateOwnerNameCyrillicBG при код 1, 2 или 5: XSD го изисква, а бележката дава „00“ само за S.O.8–S.O.11. " +
+        "Официалните примерни файлове ползват код 1 с попълнени данни за предприятие майка, което противоречи на бележката. " +
+        "BeneficialOwner* (S.O.2–S.O.6) са Optional; действителният собственик се определя по ЗМИП.",
+        "При код 1, 2 или 5 AccAI изисква счетоводителят сам да въведе S.O.7 и не попълва стойност. S.O.8–S.O.11 получават „00“. " +
+        "При код 3 или 4 фирмата не може да е собственото си предприятие майка. BeneficialOwner* не се подават (AccAI не събира тези данни).",
+        "Приложение № 2 v1.0.3, SHA-256 e5ca32b5757c3b609694f53e32d541e1fc634404161ed1c9c9e6e18d0fc3a2a8, " +
+        "https://nra.web.egov.bg/bg/documents/5270, изтеглено на 19.12.2026; " + Xsd,
         Checked);
 
     public static readonly RegulatoryQuestion EmptyMonth = new(
