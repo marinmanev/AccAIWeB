@@ -47,6 +47,26 @@ public class Company
     /// Appendix 1/1A to the State Social Security Budget Act in which the main activity is determined.
     /// </summary>
     public string MainActivityNumber { get; set; } = "";
+    /// <summary>
+    /// Special status for the minimum insurable income under the notes to Appendices 1/1A of the State Social Security
+    /// Budget Act: a specialised enterprise or cooperative of people with disabilities (note 2, 50 per cent of the МОД)
+    /// or a budget enterprise (note 4, МОД not applied). Declared by the accountant with the document proving it; never
+    /// inferred from the company's name or activity.
+    /// </summary>
+    public MinimumIncomeRegime MinimumIncomeRegime { get; set; }
+    /// <summary>The proof of the status: register entry under the Persons with Disabilities Act, or the act making the company a budget enterprise.</summary>
+    public string? MinimumIncomeRegimeEvidence { get; set; }
+    public DateOnly? MinimumIncomeRegimeFrom { get; set; }
+    public DateOnly? MinimumIncomeRegimeTo { get; set; }
+    public string? MinimumIncomeRegimeSetBy { get; set; }
+    public DateTime? MinimumIncomeRegimeSetAt { get; set; }
+
+    /// <summary>The status in force on the date; outside its period the company is treated as an ordinary insurer.</summary>
+    public MinimumIncomeRegime MinimumIncomeRegimeOn(DateOnly date) =>
+        MinimumIncomeRegime != MinimumIncomeRegime.Standard && MinimumIncomeRegimeFrom is { } from && from <= date &&
+        (MinimumIncomeRegimeTo is null || date <= MinimumIncomeRegimeTo) && !string.IsNullOrWhiteSpace(MinimumIncomeRegimeEvidence)
+            ? MinimumIncomeRegime : MinimumIncomeRegime.Standard;
+
     public bool IsArchived { get; set; }
 
     // SAF-T Header/Ownership. Entered by the accountant from the company's actual group structure and NAP's description of
@@ -76,4 +96,15 @@ public class FiscalYear
     public DateOnly? LockedUntil { get; set; }
 
     public bool Contains(DateOnly date) => date >= StartDate && date <= EndDate;
+}
+
+/// <summary>Status of the insurer for the minimum insurable income (notes 2 and 4 to Appendices 1/1A of ЗБДОО).</summary>
+public enum MinimumIncomeRegime
+{
+    /// <summary>The МОД of the appendix applies in full.</summary>
+    Standard = 0,
+    /// <summary>Specialised enterprise, трудово-лечебна база or cooperative of people with disabilities under ЗХУ: 50 per cent of the МОД (note 2).</summary>
+    SpecializedDisabilityEnterprise = 1,
+    /// <summary>Budget enterprise within § 1, т. 1 ДР ЗСч: the МОД is not applied (note 4); Д1 т. 12.3 = 99.</summary>
+    BudgetEnterprise = 2,
 }

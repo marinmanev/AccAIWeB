@@ -152,6 +152,9 @@ public class KidNomenclatureTests
         Id = c.Id, Name = c.Name, Eik = c.Eik, IsVatRegistered = c.IsVatRegistered, VatNumber = c.VatNumber, PostCode = c.PostCode,
         ActivityCode = c.ActivityCode, MainActivityNumber = c.MainActivityNumber, AccidentRate = c.AccidentRate,
         VatSubmitterEgn = c.VatSubmitterEgn, VatSubmitterName = c.VatSubmitterName,
+        AccidentRateIsManual = c.AccidentRateIsManual, AccidentRateManualBasis = c.AccidentRateManualBasis, AccidentRateManualReason = c.AccidentRateManualReason,
+        MinimumIncomeRegime = c.MinimumIncomeRegime, MinimumIncomeRegimeEvidence = c.MinimumIncomeRegimeEvidence,
+        MinimumIncomeRegimeFrom = c.MinimumIncomeRegimeFrom, MinimumIncomeRegimeTo = c.MinimumIncomeRegimeTo,
     };
 }
 

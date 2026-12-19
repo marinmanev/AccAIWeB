@@ -211,6 +211,24 @@ namespace AccAI.Data.Postgres.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int>("MinimumIncomeRegime")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("MinimumIncomeRegimeEvidence")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly?>("MinimumIncomeRegimeFrom")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime?>("MinimumIncomeRegimeSetAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("MinimumIncomeRegimeSetBy")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly?>("MinimumIncomeRegimeTo")
+                        .HasColumnType("date");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");

@@ -13,7 +13,8 @@ public class CompanyService(AccAIDbContext db)
         db.Companies.Where(c => includeArchived || !c.IsArchived).OrderBy(c => c.Name).ToListAsync();
 
     /// <summary>Creates a company with the starter chart of accounts and an open fiscal year.</summary>
-    public async Task<Company> CreateAsync(Company company, int firstYear)
+    /// <param name="asOf">The date the КИД and the main activity row are checked for (today by default).</param>
+    public async Task<Company> CreateAsync(Company company, int firstYear, DateOnly? asOf = null)
     {
         var errors = new List<string>();
         if (string.IsNullOrWhiteSpace(company.Name)) errors.Add("Въведете име на фирмата.");
@@ -23,11 +24,17 @@ public class CompanyService(AccAIDbContext db)
         if (await db.Companies.AnyAsync(c => c.Eik == company.Eik)) errors.Add("Фирма с този ЕИК вече съществува.");
         company.ActivityCode = NormalizeActivity(company.ActivityCode);
         var mainRow = (company.MainActivityNumber ?? "").Trim();
-        if (company.ActivityCode.Length > 0) errors.AddRange(ActivityErrors(company.ActivityCode, ref mainRow, DateOnly.FromDateTime(DateTime.Today)));
+        if (company.ActivityCode.Length > 0) errors.AddRange(ActivityErrors(company.ActivityCode, ref mainRow, asOf ?? DateOnly.FromDateTime(DateTime.Today)));
         company.MainActivityNumber = mainRow;
         if (company.AccidentRateIsManual)
             errors.Add("Ръчна ставка за ТЗПБ се въвежда след създаване на фирмата, с основание и обяснение.");
+        errors.AddRange(RegimeErrors(company));
         if (errors.Count > 0) throw new ValidationFailedException(errors);
+        if (company.MinimumIncomeRegime != MinimumIncomeRegime.Standard)
+        {
+            company.MinimumIncomeRegimeSetBy = db.CurrentUserName;
+            company.MinimumIncomeRegimeSetAt = DateTime.UtcNow;
+        }
 
         if (!company.IsVatRegistered) company.VatNumber = null;
         await using var tx = await db.Database.BeginTransactionAsync();
@@ -72,17 +79,25 @@ public class CompanyService(AccAIDbContext db)
         {
             if (string.IsNullOrWhiteSpace(changes.AccidentRateManualReason)) errors.Add("Ръчна ставка за ТЗПБ: посочете защо не се прилага ставката от закона.");
             if (string.IsNullOrWhiteSpace(changes.AccidentRateManualBasis)) errors.Add("Ръчна ставка за ТЗПБ: посочете нормативното основание (закон, член, приложение, ред).");
-            var table = NomenclatureCatalog.AccidentRateTableFor(date) ?? NomenclatureCatalog.AccidentRateTables.LastOrDefault();
-            if (table is null) errors.Add("Няма заредена таблица на вноските за ТЗПБ, спрямо която да се провери ръчната ставка.");
-            else if (!table.Rates.Contains(changes.AccidentRate))
-                errors.Add($"Ставката за ТЗПБ {changes.AccidentRate:0.0#}% не е ставка от {table.Info.Appendix} ({string.Join("; ", table.Rates.Order().Select(r => r.ToString("0.0#")))}%).");
+            // Only the table of the date's own period; a table of another period is never used to check a rate.
+            var table = NomenclatureCatalog.AccidentRateTableFor(date);
+            if (table is null) errors.Add($"Няма обнародвана и импортирана таблица на вноските за ТЗПБ за {date:dd.MM.yyyy} г.; ръчна ставка не може да се провери.");
+            else if (PayrollNormative.CheckActivity(activity, date) is { Item: { } act })
+            {
+                var official = table.Resolve(act.Code);
+                if (!official.Success) errors.Add(official.Error!);
+                else if (official.Rate != changes.AccidentRate) errors.Add(PayrollNormative.AccidentRateMismatch(changes.AccidentRate, official, table));
+            }
+            else errors.Add("Ръчна ставка за ТЗПБ: първо въведете валиден КИД на основната дейност.");
         }
+        errors.AddRange(RegimeErrors(changes));
         if (changes.SaftOwnershipCode is { } code && code is < 1 or > 5) errors.Add("Кодът за принадлежност към група в SAF-T е от 1 до 5.");
         if (!string.IsNullOrWhiteSpace(changes.SaftUltimateOwnerCountry) &&
             !(changes.SaftUltimateOwnerCountry.Trim().Length == 2 && changes.SaftUltimateOwnerCountry.Trim().All(char.IsAsciiLetterUpper)))
             errors.Add("Държавата на крайното предприятие майка е двубуквен код по ISO (напр. BG, DE).");
         if (errors.Count > 0) throw new ValidationFailedException(errors);
 
+        static string? T(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
         company.Name = changes.Name.Trim();
         var manualChanged = changes.AccidentRateIsManual != company.AccidentRateIsManual ||
                             (changes.AccidentRateIsManual && (changes.AccidentRate != company.AccidentRate ||
@@ -97,6 +112,19 @@ public class CompanyService(AccAIDbContext db)
         }
         // Turning the exception off keeps the old rate and its basis in the record; the official table applies again.
         company.AccidentRateIsManual = changes.AccidentRateIsManual;
+        var regimeChanged = changes.MinimumIncomeRegime != company.MinimumIncomeRegime ||
+                            T(changes.MinimumIncomeRegimeEvidence) != company.MinimumIncomeRegimeEvidence ||
+                            changes.MinimumIncomeRegimeFrom != company.MinimumIncomeRegimeFrom || changes.MinimumIncomeRegimeTo != company.MinimumIncomeRegimeTo;
+        var previousActivity = (company.ActivityCode, company.MainActivityNumber);
+        if (regimeChanged)
+        {
+            company.MinimumIncomeRegime = changes.MinimumIncomeRegime;
+            company.MinimumIncomeRegimeEvidence = T(changes.MinimumIncomeRegimeEvidence);
+            company.MinimumIncomeRegimeFrom = changes.MinimumIncomeRegimeFrom;
+            company.MinimumIncomeRegimeTo = changes.MinimumIncomeRegimeTo;
+            company.MinimumIncomeRegimeSetBy = db.CurrentUserName;
+            company.MinimumIncomeRegimeSetAt = DateTime.UtcNow;
+        }
         company.Iban = changes.Iban;
         company.ActivityCode = activity;
         company.MainActivityNumber = mainRow;
@@ -109,7 +137,6 @@ public class CompanyService(AccAIDbContext db)
         company.VatSubmitterEgn = changes.VatSubmitterEgn.Trim();
         company.VatSubmitterName = changes.VatSubmitterName.Trim();
         company.VatSubmitterIsManager = changes.VatSubmitterIsManager;
-        static string? T(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
         company.SaftOwnershipCode = changes.SaftOwnershipCode;
         company.SaftUltimateOwnerNameBg = T(changes.SaftUltimateOwnerNameBg);
         company.SaftUltimateOwnerUic = T(changes.SaftUltimateOwnerUic);
@@ -127,8 +154,44 @@ public class CompanyService(AccAIDbContext db)
                     company.AccidentRateIsManual, company.AccidentRate, company.AccidentRateManualReason, company.AccidentRateManualBasis, company.ActivityCode,
                 }),
             });
+        if (activityChanged)
+            db.AuditLog.Add(Audit(company, "MainActivityChanged", new
+            {
+                From = new { ActivityCode = previousActivity.Item1, MainActivityNumber = previousActivity.Item2 },
+                To = new { company.ActivityCode, company.MainActivityNumber }, CheckedFor = date,
+            }));
+        if (regimeChanged)
+            db.AuditLog.Add(Audit(company, "MinimumIncomeRegimeChanged", new
+            {
+                company.MinimumIncomeRegime, company.MinimumIncomeRegimeEvidence, company.MinimumIncomeRegimeFrom, company.MinimumIncomeRegimeTo,
+            }));
         await db.SaveChangesAsync();
         return company;
+    }
+
+    private AuditEntry Audit(Company company, string action, object changes) => new()
+    {
+        TimestampUtc = DateTime.UtcNow, UserName = db.CurrentUserName, OfficeId = company.OfficeId, CompanyId = company.Id,
+        EntityType = nameof(Company), EntityId = company.Id.ToString(), Action = action,
+        Changes = System.Text.Json.JsonSerializer.Serialize(changes),
+    };
+
+    /// <summary>
+    /// A special МОД status (notes 2 and 4 to Appendices 1/1A of ЗБДОО) needs the document that proves it and the date it
+    /// applies from. It is never set from the name or the activity.
+    /// </summary>
+    public static List<string> RegimeErrors(Company c)
+    {
+        var errors = new List<string>();
+        if (!Enum.IsDefined(c.MinimumIncomeRegime)) { errors.Add("Невалиден статус за минималния осигурителен доход."); return errors; }
+        if (c.MinimumIncomeRegime == MinimumIncomeRegime.Standard) return errors;
+        if (string.IsNullOrWhiteSpace(c.MinimumIncomeRegimeEvidence))
+            errors.Add(c.MinimumIncomeRegime == MinimumIncomeRegime.SpecializedDisabilityEnterprise
+                ? "Статус „специализирано предприятие/кооперация на хора с увреждания“: посочете вписването в регистъра по Закона за хората с увреждания."
+                : "Статус „бюджетно предприятие“: посочете акта, от който следва, че фирмата е бюджетно предприятие по § 1, т. 1 ДР на Закона за счетоводството.");
+        if (c.MinimumIncomeRegimeFrom is null) errors.Add("Посочете от коя дата важи статусът за минималния осигурителен доход.");
+        else if (c.MinimumIncomeRegimeTo is { } to && to < c.MinimumIncomeRegimeFrom) errors.Add("Крайната дата на статуса е преди началната.");
+        return errors;
     }
 
     /// <summary>"62.01", "6201" or "62 01" → "6201"; anything else is returned trimmed so that validation can reject it.</summary>
@@ -141,7 +204,7 @@ public class CompanyService(AccAIDbContext db)
 
     /// <summary>
     /// Checks the КИД class against КИД-2025 and the main activity row number against the appendix of the State
-    /// Social Security Budget Act for the date (or the latest loaded appendix after its period). When exactly one row
+    /// Social Security Budget Act for the date (never an appendix of another period). When exactly one row
     /// covers the КИД and none was given, that row is filled in.
     /// </summary>
     public static List<string> ActivityErrors(string activity, ref string mainRow, DateOnly date)
@@ -149,8 +212,15 @@ public class CompanyService(AccAIDbContext db)
         var errors = new List<string>();
         var (item, error) = PayrollNormative.CheckActivity(activity, date);
         if (error is not null) { errors.Add(error); return errors; }
-        var table = NomenclatureCatalog.MinimumIncomeTableFor(date) ?? NomenclatureCatalog.MinimumIncomeTables.LastOrDefault();
-        if (table is null) return errors;
+        // The appendix of the date's own period only. Without it the row cannot be checked; a row typed for such a date
+        // is refused (payroll for the period is refused anyway until the act is published and imported).
+        var table = NomenclatureCatalog.MinimumIncomeTableFor(date);
+        if (table is null)
+        {
+            if (mainRow.Length > 0)
+                errors.Add($"Няма обнародвана и импортирана таблица на минималните осигурителни доходи за {date:dd.MM.yyyy} г.; поредният номер на основната дейност не може да се провери.");
+            return errors;
+        }
         int? declared = int.TryParse(mainRow, out var n) ? n : null;
         var rows = table.RowsForActivity(item!.Code, declared);
         if (mainRow.Length == 0)

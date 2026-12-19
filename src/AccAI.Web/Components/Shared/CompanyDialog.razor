@@ -29,6 +29,10 @@
             <legend>Основна икономическа дейност (КИД-2025) и ТЗПБ</legend>
             <NomenclaturePicker Title="КИД-2025" Source="@NomenclatureCatalog.KidFor(_today)" Value="@NomenclatureCatalog.KidClassCode(_c.ActivityCode)"
                                 Date="_today" OnPicked="PickActivity" Placeholder="Търсене по код (напр. 62.01) или наименование" />
+            @if (_activity is not null && _modTable is null)
+            {
+                <div class="alert blocking small">Няма обнародвана и импортирана таблица на минималните осигурителни доходи за @_today.ToString("dd.MM.yyyy") г.; поредният номер на основната дейност не може да се избере.</div>
+            }
             @if (_activity is not null && _modTable is not null)
             {
                 var rows = _modTable.RowsForActivity(_activity.Code);
@@ -56,19 +60,42 @@
             else if (_activity is not null) { <div class="alert blocking small">Няма заредена таблица на вноските за ТЗПБ за @_today.ToString("dd.MM.yyyy") г.</div> }
             @if (DialogMode == Mode.Edit)
             {
-                <label class="check"><input type="checkbox" @bind="_c.AccidentRateIsManual" /> Ръчно изключение за ТЗПБ (само с основание; записва се в одитния дневник)</label>
+                <label class="check"><input type="checkbox" @bind="_c.AccidentRateIsManual" /> Потвърждение на ставката за ТЗПБ с основание (записва се в одитния дневник)</label>
                 @if (_c.AccidentRateIsManual)
                 {
-                    <div class="alert warn small">Ставката от закона няма да се прилага. Въведете основание и обяснение.</div>
+                    <div class="alert warn small">Според чл. 6, ал. 1, т. 7 КСО и чл. 14 ЗБДОО ставката зависи само от основната икономическа дейност.
+                        Приема се само ставката от закона за КИД на фирмата; ако основната дейност е друга, сменете КИД.</div>
                     <div class="form-grid">
                         <label>Ставка, %
                             <select @bind="_c.AccidentRate">
-                                @foreach (var r in (_rateTable ?? NomenclatureCatalog.AccidentRateTables.LastOrDefault())?.Rates.Order() ?? Enumerable.Empty<decimal>()) { <option value="@r">@r.ToString("0.0#")</option> }
+                                @if (_activity is not null && _rateTable?.Resolve(_activity.Code) is { Success: true } own) { <option value="@own.Rate">@own.Rate!.Value.ToString("0.0#")</option> }
                             </select>
                         </label>
                         <label>Нормативно основание (закон, член, приложение, ред)<input @bind="_c.AccidentRateManualBasis" /></label>
-                        <label class="span2">Обяснение защо не се прилага ставката по основната дейност<input @bind="_c.AccidentRateManualReason" /></label>
+                        <label class="span2">Обяснение<input @bind="_c.AccidentRateManualReason" /></label>
                     </div>
+                }
+            }
+        </fieldset>
+        <fieldset class="activity">
+            <legend>Статус за минималния осигурителен доход (бележки 2 и 4 към приложения № 1/1А на ЗБДОО)</legend>
+            <label>Статус
+                <select @bind="_c.MinimumIncomeRegime">
+                    <option value="@MinimumIncomeRegime.Standard">Обикновен осигурител – прилага се МОД по приложението</option>
+                    <option value="@MinimumIncomeRegime.SpecializedDisabilityEnterprise">Специализирано предприятие / кооперация на хора с увреждания (ЗХУ) – 50% от МОД</option>
+                    <option value="@MinimumIncomeRegime.BudgetEnterprise">Бюджетно предприятие (§ 1, т. 1 ДР ЗСч) – МОД не се прилага</option>
+                </select>
+            </label>
+            @if (_c.MinimumIncomeRegime != MinimumIncomeRegime.Standard)
+            {
+                <div class="form-grid">
+                    <label class="span2">Документ, който доказва статуса (вписване в регистъра по ЗХУ или акт за бюджетно предприятие)<input @bind="_c.MinimumIncomeRegimeEvidence" /></label>
+                    <label>В сила от<input type="date" @bind="_c.MinimumIncomeRegimeFrom" /></label>
+                    <label>В сила до (по избор)<input type="date" @bind="_c.MinimumIncomeRegimeTo" /></label>
+                </div>
+                @if (_c.MinimumIncomeRegime == MinimumIncomeRegime.BudgetEnterprise)
+                {
+                    <div class="alert warn small">Окончателното изчисление на заплати за бюджетно предприятие е спряно до правно потвърждение на долната граница на осигурителния доход (чл. 6, ал. 3 КСО).</div>
                 }
             }
         </fieldset>
@@ -117,6 +144,8 @@
                 VatSubmitterName = c.VatSubmitterName, VatSubmitterIsManager = c.VatSubmitterIsManager, ActivityCode = c.ActivityCode,
                 MainActivityNumber = c.MainActivityNumber, AccidentRate = c.AccidentRate, AccidentRateIsManual = c.AccidentRateIsManual,
                 AccidentRateManualReason = c.AccidentRateManualReason, AccidentRateManualBasis = c.AccidentRateManualBasis,
+                MinimumIncomeRegime = c.MinimumIncomeRegime, MinimumIncomeRegimeEvidence = c.MinimumIncomeRegimeEvidence,
+                MinimumIncomeRegimeFrom = c.MinimumIncomeRegimeFrom, MinimumIncomeRegimeTo = c.MinimumIncomeRegimeTo,
                 SaftOwnershipCode = c.SaftOwnershipCode, SaftUltimateOwnerNameBg = c.SaftUltimateOwnerNameBg,
                 SaftUltimateOwnerUic = c.SaftUltimateOwnerUic, SaftUltimateOwnerNameForeignCyrillic = c.SaftUltimateOwnerNameForeignCyrillic,
                 SaftUltimateOwnerNameForeignLatin = c.SaftUltimateOwnerNameForeignLatin, SaftUltimateOwnerCountry = c.SaftUltimateOwnerCountry,
@@ -128,7 +157,8 @@
 
     private readonly DateOnly _today = DateOnly.FromDateTime(DateTime.Today);
     private ClassificationItem? _activity;
-    private MinimumIncomeTable? _modTable => NomenclatureCatalog.MinimumIncomeTableFor(_today) ?? NomenclatureCatalog.MinimumIncomeTables.LastOrDefault();
+    // Only the tables of today's period: a table of another period is never offered as the basis.
+    private MinimumIncomeTable? _modTable => NomenclatureCatalog.MinimumIncomeTableFor(_today);
     private AccidentRateTable? _rateTable => NomenclatureCatalog.AccidentRateTableFor(_today);
 
     private void PickActivity(ClassificationItem? item)

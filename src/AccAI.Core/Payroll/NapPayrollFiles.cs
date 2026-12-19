@@ -41,7 +41,7 @@ public static class NapPayrollFiles
             Text(TotalDays(r)),                                                                 // т. 16, 4 positions
             Int(r.DaysWithContributions), Int(r.DaysSick), Int(r.DaysChildCare), Int(r.DaysWithoutContributions),
             Int(r.DaysUnpaidLeaveCounted), Int(r.DaysSickEmployer), Int(r.HoursWorked), Int(r.OvertimeHours),
-            Int(r.QualificationGroup), Text(r.ActivityCode, 4), Int(int.TryParse(r.MainActivityNumber, out var n) ? n : 0),
+            Int(Group(r)), Text(ActivityCode(r), 4), Int(MainActivityRow(r)),
             Text("0000"),                                                                       // т. 13, no summed working time
             Amount(0), Amount(0),                                                               // т. 17, 18
             Amount(r.InsurableIncome), Amount(r.ErDooPercent), Amount(r.EeDooPercent),
@@ -54,6 +54,25 @@ public static class NapPayrollFiles
             Int(r.CorrectionCode),
             Text(""),                                                                           // флаг за източник (optional)
         })));
+
+    /// <summary>
+    /// т. 12.1: the column of the qualification group in the appendix to the State Social Security Budget Act (1–9).
+    /// Наредба № Н-13, приложение № 1, указания към т. 12.1 (ДВ, бр. 15 от 2024 г.). No default: a missing group stops the file.
+    /// </summary>
+    public static int Group(D1Record r) => r.QualificationGroup is >= 1 and <= 9 ? r.QualificationGroup
+        : throw new InvalidDataException($"Д1, т. 12.1: квалификационната група на {r.Egn} е {r.QualificationGroup}; допустими са 1–9.");
+
+    /// <summary>т. 12.2: the 4-digit activity code. Never padded or guessed.</summary>
+    public static string ActivityCode(D1Record r) => r.ActivityCode.Length == 4 && r.ActivityCode.All(char.IsAsciiDigit) ? r.ActivityCode
+        : throw new InvalidDataException($"Д1, т. 12.2: кодът на икономическата дейност „{r.ActivityCode}“ не е 4-значен.");
+
+    /// <summary>
+    /// т. 12.3: "номерът на реда, в който е определена основната икономическа дейност на осигурителя, съгласно закона за
+    /// бюджета на ДОО за съответната година" (Наредба № Н-13, приложение № 1, ДВ, бр. 15 от 2024 г.). Code 99 is for
+    /// budget enterprises and condominium officers. An empty or non-numeric value is an error, never written as 0.
+    /// </summary>
+    public static int MainActivityRow(D1Record r) => int.TryParse(r.MainActivityNumber.Trim(), NumberStyles.None, Inv, out var n) && n is >= 1 and <= 99 ? n
+        : throw new InvalidDataException($"Д1, т. 12.3: поредният номер на основната икономическа дейност „{r.MainActivityNumber}“ не е номер на ред от приложението към ЗБДОО.");
 
     /// <summary>Total days (2 digits), statutory hours (1) and daily contracted hours (1).</summary>
     public static string TotalDays(D1Record r)
