@@ -59,6 +59,12 @@ public sealed class RegulatoryNotifier(IRegulatoryEmailSender? email = null, Tim
             ProposalId = proposals[0].Id,
             DocumentId = doc.Id,
         };
+        return await NotifyAsync(db, n, doc, actor, ct);
+    }
+
+    /// <summary>Stores a notification (shown in the app and at the next sign-in), journals it and e-mails it when SMTP is configured.</summary>
+    public async Task<RegulatoryNotification> NotifyAsync(AccAIDbContext db, RegulatoryNotification n, RegulatoryDocument? doc, string actor, CancellationToken ct)
+    {
         db.RegulatoryNotifications.Add(n);
         await db.SaveChangesAsync(ct);
         await RegulatoryJournal.AddAsync(db, actor, "NotificationCreated", nameof(RegulatoryNotification), n.Id, new { n.Title, n.GazetteIssue, n.Modules }, ct);
@@ -81,14 +87,14 @@ public sealed class RegulatoryNotifier(IRegulatoryEmailSender? email = null, Tim
         return n;
     }
 
-    public static string Body(RegulatoryNotification n, RegulatoryDocument doc) => $"""
+    public static string Body(RegulatoryNotification n, RegulatoryDocument? doc) => $"""
         Изменен акт: {n.LawName}
         Брой на ДВ: {(n.GazetteIssue.Length > 0 ? n.GazetteIssue : "—")}
         Съществена промяна: {n.Essence}
         Засегнати модули: {(n.Modules.Length > 0 ? n.Modules : "—")}
         Влиза в сила: {(n.EffectiveDate is null ? "не е установено – нужна е правна проверка" : n.EffectiveDate.Value.ToString("dd.MM.yyyy"))}
         Нужно одобрение: {(n.NeedsApproval ? "да" : "не")}
-        Оригинал: {doc.SourceUrl} (SHA-256 {doc.Sha256})
+        Оригинал: {(doc is null ? "—" : $"{doc.SourceUrl} (SHA-256 {doc.Sha256})")}
 
         Прегледайте промяната в /admin/regulatory-center. Нищо не се активира без одобрение.
         """;

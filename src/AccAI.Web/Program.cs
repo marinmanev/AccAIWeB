@@ -126,6 +126,7 @@ builder.Services.AddSingleton(sp => new RegulatoryCenterService(
 builder.Services.AddHostedService<RegulatoryMonitorService>();
 
 var app = builder.Build();
+app.Services.GetRequiredService<RegulatoryAccess>().LogDiagnostics(app.Logger);
 
 using (var db = new AccAIDbContext(options))
 {

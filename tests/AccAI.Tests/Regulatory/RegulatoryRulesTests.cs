@@ -139,7 +139,7 @@ public class RegulatoryRulesTests
         await k.PublishAndAnalyzeAsync(Acts.MinimumWageDecree, "247238");
         var rule = await k.Db.RegulatoryRules.SingleAsync(r => r.RuleCode == RuleCatalog.MinimumWageHourly);
         var approved = await k.Engine().ApproveAsync(rule.Id, Reviewer, activationDate: new DateOnly(2099, 12, 1));
-        Assert.Equal(RegulatoryApprovalStatus.Approved, approved.ApprovalStatus);
+        Assert.Equal(RegulatoryApprovalStatus.Scheduled, approved.ApprovalStatus);
         Assert.Empty(await k.Engine().ActivateDueAsync(new DateOnly(2099, 11, 30)));
         await k.Engine().ScheduleAsync(rule.Id, Reviewer, new DateOnly(2099, 12, 5));
         Assert.Empty(await k.Engine().ActivateDueAsync(new DateOnly(2099, 12, 1)));

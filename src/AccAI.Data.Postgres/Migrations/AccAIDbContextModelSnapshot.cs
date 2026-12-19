@@ -1849,6 +1849,9 @@ namespace AccAI.Data.Postgres.Migrations
                     b.Property<int?>("GazetteIssueId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("OriginalFileName")
+                        .HasColumnType("text");
+
                     b.Property<int>("PageCount")
                         .HasColumnType("integer");
 
@@ -1870,6 +1873,15 @@ namespace AccAI.Data.Postgres.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("SourceVerifiedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SourceVerifiedBy")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly?>("StatedPublishedOn")
+                        .HasColumnType("date");
+
                     b.Property<int>("Status")
                         .HasColumnType("integer");
 
@@ -1879,6 +1891,12 @@ namespace AccAI.Data.Postgres.Migrations
 
                     b.Property<string>("Title")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("UploadNote")
+                        .HasColumnType("text");
+
+                    b.Property<string>("UploadedBy")
                         .HasColumnType("text");
 
                     b.Property<int>("Version")
@@ -2232,6 +2250,59 @@ namespace AccAI.Data.Postgres.Migrations
                     b.HasIndex("RuleCode", "ApprovalStatus", "ValidFrom");
 
                     b.ToTable("RegulatoryRules");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatorySourceState", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ConsecutiveFailures")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("LastCheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LastError")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("LastFailureAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("LastSuccessAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Key")
+                        .IsUnique();
+
+                    b.ToTable("RegulatorySourceStates");
                 });
 
             modelBuilder.Entity("AccAI.Core.Entities.Absence", b =>

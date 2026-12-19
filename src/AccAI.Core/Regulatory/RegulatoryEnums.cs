@@ -63,6 +63,8 @@ public enum RegulatoryApprovalStatus
     Active = 4,
     /// <summary>Refused by a responsible person.</summary>
     Rejected = 5,
+    /// <summary>Approved with an activation date in the future; becomes Active on that date after the checks run again.</summary>
+    Scheduled = 8,
     /// <summary>Replaced by a newer version for the same period.</summary>
     Superseded = 6,
     /// <summary>Withdrawn by a rollback to a previous version.</summary>
@@ -94,8 +96,11 @@ public enum RegulatoryDocumentStatus
 {
     Downloaded = 0,
     TextExtracted = 1,
-    /// <summary>The PDF has no text layer; OCR is needed (fallback only).</summary>
-    NeedsOcr = 2,
+    /// <summary>
+    /// No text could be extracted automatically (a PDF without a text layer and no OCR engine configured). The original is
+    /// kept and shown; the document is not "analysed" and nothing is concluded about it until a person reviews it or OCR runs.
+    /// </summary>
+    NeedsManualReview = 2,
     /// <summary>The file could not be read (broken PDF, empty or invalid text).</summary>
     Corrupt = 3,
     Analyzed = 4,
@@ -151,6 +156,26 @@ public enum FindingVerification
 public enum AnalysisStatus
 {
     Succeeded = 1,
+    /// <summary>The file is broken or its text is invalid.</summary>
     Failed = 2,
     NeedsLegalReview = 3,
+    /// <summary>No extractable text (no OCR): not analysed, no conclusion drawn; a person must read the original.</summary>
+    NeedsManualReview = 4,
+}
+
+/// <summary>Whether an official source could be reached at its last check. Unavailable never means "no changes".</summary>
+public enum RegulatorySourceStatus
+{
+    NotCheckedYet = 0,
+    Available = 1,
+    SourceUnavailable = 2,
+}
+
+/// <summary>How a watched page is used.</summary>
+public enum WatchMode
+{
+    /// <summary>The page is archived and a change of its content is reported.</summary>
+    Content = 0,
+    /// <summary>Only whether the source answers is recorded (for home pages that change every day).</summary>
+    Reachability = 1,
 }

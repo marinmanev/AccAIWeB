@@ -102,6 +102,14 @@ public sealed class FakeAi(Func<IReadOnlyList<string>, AiResult>? answer = null,
         fail ? throw new HttpRequestException("AI service unavailable") : Task.FromResult("# AI предложение\n" + changes);
 }
 
+/// <summary>A clock the test moves by hand.</summary>
+public sealed class TestClock(DateTimeOffset start) : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = start;
+    public override DateTimeOffset GetUtcNow() => Now;
+    public void Advance(TimeSpan by) => Now += by;
+}
+
 /// <summary>A database, an archive folder and the regulatory services wired together for one test.</summary>
 public sealed class RegulatoryKit : IAsyncDisposable
 {
@@ -111,6 +119,9 @@ public sealed class RegulatoryKit : IAsyncDisposable
     public RegulatoryDocumentAnalyzer Analyzer { get; }
     public RegulatoryMonitor Monitor { get; }
     public RegulatoryNotifier Notifier { get; } = new();
+    public TestClock Clock { get; } = new(DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+    public RegulatorySourceOptions Sources { get; } = new();
+    public RegulatoryCenterService Center { get; }
     private readonly string _dir;
 
     private RegulatoryKit(TestDb t, IRegulatoryAi? ai)
@@ -120,7 +131,8 @@ public sealed class RegulatoryKit : IAsyncDisposable
         Store = new RegulatoryDocumentStore(_dir);
         Analyzer = new RegulatoryDocumentAnalyzer(ai, null, Notifier);
         Monitor = new RegulatoryMonitor(() => t.NewContext(), Gazette, Store, Analyzer,
-            new RegulatoryMonitorOptions { InitialIssuesToProcess = 10 }, new RegulatorySourceOptions());
+            new RegulatoryMonitorOptions { InitialIssuesToProcess = 10 }, Sources, clock: Clock);
+        Center = new RegulatoryCenterService(_ => t.NewContext(), Monitor, Analyzer, Store, Gazette, Sources);
     }
 
     public static RegulatoryKit Create(IRegulatoryAi? ai = null) => new(TestDb.CreateEmpty(), ai);

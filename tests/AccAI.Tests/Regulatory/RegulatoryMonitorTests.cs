@@ -133,7 +133,7 @@ public class RegulatoryMonitorTests
 
         var blank = Document.Create(c => c.Page(p => p.Content().Text(""))).GeneratePdf();
         var scan = await DocumentTextExtractor.ExtractAsync(blank, "application/pdf", null);
-        Assert.Equal(RegulatoryDocumentStatus.NeedsOcr, scan.Status);
+        Assert.Equal(RegulatoryDocumentStatus.NeedsManualReview, scan.Status);
         var ocr = await DocumentTextExtractor.ExtractAsync(blank, "application/pdf", new FakeOcr());
         Assert.Equal(TextExtractionMethod.Ocr, ocr.Method);
     }
@@ -156,6 +156,7 @@ public class RegulatoryMonitorTests
         Assert.NotNull(failed.FinishedAt);
 
         k.Gazette.Down = false;
+        k.Clock.Advance(TimeSpan.FromHours(1)); // past the backoff after the first failure
         var ok = await k.Monitor.RunOnceAsync("Scheduled", null, default);
         Assert.Equal(MonitorRunStatus.Succeeded, ok.Status);
         Assert.Equal(1, ok.DocumentsDownloaded);

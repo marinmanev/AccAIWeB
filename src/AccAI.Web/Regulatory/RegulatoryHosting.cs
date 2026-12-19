@@ -5,14 +5,70 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AccAI.Web.Regulatory;
 
-/// <summary>Who may open /admin/regulatory-center: user names listed in Regulatory:Administrators (server operators, not office admins).</summary>
-public sealed class RegulatoryAccess(IConfiguration config)
+public enum RegulatoryAccessResult { Allowed, NotConfigured, NotSignedIn, NotListed }
+
+/// <summary>
+/// Who may open /admin/regulatory-center: the e-mail addresses (user names) listed in Regulatory:Administrators.
+/// These are the server's responsible persons, not office administrators. There is no fallback: an empty list
+/// means nobody has access, never "every signed-in user". The list comes from deployment configuration
+/// (environment variable, secrets or a server-only settings file), never from the repository.
+/// Accepted forms: an array (Regulatory__Administrators__0=a@x.bg) or one value separated by , or ;
+/// (Regulatory__Administrators=a@x.bg;b@y.bg).
+/// </summary>
+public sealed class RegulatoryAccess
 {
-    private readonly HashSet<string> _admins = new(
-        config.GetSection("Regulatory:Administrators").Get<string[]>() ?? [], StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _admins = new(StringComparer.OrdinalIgnoreCase);
+
+    public RegulatoryAccess(IConfiguration config)
+    {
+        var section = config.GetSection("Regulatory:Administrators");
+        var values = section.GetChildren().Select(c => c.Value).ToList();
+        if (!string.IsNullOrWhiteSpace(section.Value)) values.Add(section.Value);
+        foreach (var entry in values.Where(v => v is not null).SelectMany(v => v!.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))
+        {
+            if (LooksLikeEmail(entry)) _admins.Add(entry);
+            else InvalidEntries.Add(entry);
+        }
+    }
 
     public bool IsConfigured => _admins.Count > 0;
-    public bool IsAdministrator(string? userName) => userName is not null && _admins.Contains(userName);
+    public int Count => _admins.Count;
+    /// <summary>Entries that are not e-mail addresses; they are ignored and reported at start-up.</summary>
+    public List<string> InvalidEntries { get; } = [];
+
+    public RegulatoryAccessResult Check(string? userName) =>
+        !IsConfigured ? RegulatoryAccessResult.NotConfigured
+        : string.IsNullOrWhiteSpace(userName) ? RegulatoryAccessResult.NotSignedIn
+        : _admins.Contains(userName.Trim()) ? RegulatoryAccessResult.Allowed
+        : RegulatoryAccessResult.NotListed;
+
+    public bool IsAdministrator(string? userName) => Check(userName) == RegulatoryAccessResult.Allowed;
+
+    public static string Explain(RegulatoryAccessResult result) => result switch
+    {
+        RegulatoryAccessResult.NotConfigured =>
+            "Няма конфигуриран администратор на нормативния център: настройката Regulatory:Administrators е празна. " +
+            "Собственикът на сървъра трябва да добави имейлите на отговорните лица (например променлива на средата " +
+            "Regulatory__Administrators=ime@firma.bg) и да рестартира приложението.",
+        RegulatoryAccessResult.NotSignedIn => "Влезте в системата.",
+        RegulatoryAccessResult.NotListed => "Вашият потребител не е в списъка Regulatory:Administrators.",
+        _ => "",
+    };
+
+    /// <summary>Start-up diagnostics: an error when nobody is configured, a warning for ignored entries.</summary>
+    public void LogDiagnostics(ILogger log)
+    {
+        if (!IsConfigured)
+            log.LogError("Regulatory Intelligence Center: no administrator configured (Regulatory:Administrators is empty). " +
+                         "Nobody can open /admin/regulatory-center or approve rule changes until the server owner sets it.");
+        else
+            log.LogInformation("Regulatory Intelligence Center: {Count} administrator(s) configured.", Count);
+        foreach (var bad in InvalidEntries)
+            log.LogWarning("Regulatory:Administrators entry ignored because it is not an e-mail address: {Entry}", bad);
+    }
+
+    private static bool LooksLikeEmail(string s) =>
+        s.Length <= 254 && System.Text.RegularExpressions.Regex.IsMatch(s, @"^[^@\s]+@[^@\s]+\.[^@\s]+$");
 }
 
 /// <summary>The regulatory services act without an office: the tables are global. Never used for client data.</summary>

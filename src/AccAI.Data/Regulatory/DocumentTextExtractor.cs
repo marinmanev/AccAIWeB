@@ -12,7 +12,11 @@ public sealed record ExtractedText(IReadOnlyList<string> Pages, TextExtractionMe
     public static IReadOnlyList<string> Split(string? joined) => string.IsNullOrEmpty(joined) ? [] : joined.Split('\f');
 }
 
-/// <summary>Optional OCR, used only when a PDF has no text layer. No engine is bundled; the document is then marked NeedsOcr.</summary>
+/// <summary>
+/// Optional OCR, used only when a PDF has no text layer. No engine is bundled (none is registered in Program.cs); the
+/// document is then marked NeedsManualReview. A free engine (e.g. Tesseract) can be added later by registering an
+/// implementation of this interface; nothing else in the module changes.
+/// </summary>
 public interface IOcrEngine
 {
     Task<IReadOnlyList<string>?> RecognizeAsync(byte[] pdf, CancellationToken ct);
@@ -76,7 +80,10 @@ public static partial class DocumentTextExtractor
         // No usable text layer (a scan): OCR only as a fallback, and only when an engine is configured.
         if (ocr is not null && await ocr.RecognizeAsync(content, ct) is { Count: > 0 } recognized && IsReadable(string.Join("\n", recognized)))
             return new(recognized, TextExtractionMethod.Ocr, RegulatoryDocumentStatus.TextExtracted, null);
-        return new(pages, TextExtractionMethod.None, RegulatoryDocumentStatus.NeedsOcr, "PDF файлът няма текстов слой; нужно е OCR.");
+        return new(pages, TextExtractionMethod.None, RegulatoryDocumentStatus.NeedsManualReview,
+            ocr is null
+                ? "PDF файлът няма извличаем текст и OCR не е включен: нужен е ръчен преглед на оригинала. Не е направен извод за липса на изменения."
+                : "PDF файлът няма извличаем текст и OCR не го разчете: нужен е ръчен преглед на оригинала. Не е направен извод за липса на изменения.");
     }
 
     public static bool IsReadable(string text)

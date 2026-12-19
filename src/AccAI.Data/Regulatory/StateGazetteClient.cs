@@ -47,6 +47,8 @@ public sealed class WatchedPage
     public string Name { get; set; } = "";
     public string Url { get; set; } = "";
     public RegulatorySourceKind Kind { get; set; } = RegulatorySourceKind.Nra;
+    /// <summary>Content: archive the page and report changes. Reachability: only record whether the source answers.</summary>
+    public WatchMode Mode { get; set; } = WatchMode.Content;
 }
 
 /// <summary>
@@ -137,6 +139,9 @@ public sealed partial class StateGazetteClient(HttpClient http, RegulatorySource
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, t);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException($"HTTP {(int)response.StatusCode} от {url}", null, response.StatusCode);
+        // EUR-Lex answers automated clients with 202 and a challenge page instead of the content: that is not a successful check.
+        if (response.StatusCode == System.Net.HttpStatusCode.Accepted)
+            throw new HttpRequestException($"HTTP 202 от {url}: съдържанието не е върнато (вероятно защита срещу автоматизирани заявки).", null, response.StatusCode);
         if (response.Content.Headers.ContentLength > options.MaxDownloadBytes)
             throw new InvalidOperationException($"Файлът {url} е по-голям от позволените {options.MaxDownloadBytes} байта.");
         var bytes = await response.Content.ReadAsByteArrayAsync(t);

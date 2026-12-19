@@ -71,6 +71,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     public DbSet<RegulatoryAffectedModule> RegulatoryAffectedModules => Set<RegulatoryAffectedModule>();
     public DbSet<RegulatoryNotification> RegulatoryNotifications => Set<RegulatoryNotification>();
     public DbSet<RegulatoryJournalEntry> RegulatoryJournal => Set<RegulatoryJournalEntry>();
+    public DbSet<RegulatorySourceState> RegulatorySourceStates => Set<RegulatorySourceState>();
 
     public string CurrentUserName => _user.UserName;
 

@@ -24,7 +24,7 @@ internal static class RegulatoryModel
 
     public static bool IsRegulatory(object entity) => entity is RegulatoryRule or GazetteIssue or RegulatoryDocument or
         RegulatoryMonitorRun or RegulatoryAnalysis or RegulatoryFinding or RegulatoryChangeProposal or RegulatoryAffectedModule or
-        RegulatoryNotification or RegulatoryJournalEntry;
+        RegulatoryNotification or RegulatoryJournalEntry or RegulatorySourceState;
 
     public static void Configure(ModelBuilder b)
     {
@@ -48,6 +48,12 @@ internal static class RegulatoryModel
             e.HasOne<GazetteIssue>().WithMany().HasForeignKey(d => d.GazetteIssueId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<RegulatoryDocument>().WithMany().HasForeignKey(d => d.PreviousVersionId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<RegulatoryDocument>().WithMany().HasForeignKey(d => d.DuplicateOfId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<RegulatoryDocument>().Ignore(d => d.IsSourceVerified);
+        b.Entity<RegulatorySourceState>(e =>
+        {
+            e.HasIndex(x => x.Key).IsUnique();
+            e.Property(x => x.Key).HasMaxLength(500);
         });
         b.Entity<RegulatoryMonitorRun>().HasIndex(r => r.StartedAt);
         b.Entity<RegulatoryAnalysis>(e =>

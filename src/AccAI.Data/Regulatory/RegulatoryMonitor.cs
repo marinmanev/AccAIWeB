@@ -18,6 +18,13 @@ public sealed class RegulatoryMonitorOptions
     /// <summary>Analyse relevant documents right after download.</summary>
     public bool AnalyzeAutomatically { get; set; } = true;
     public string StoragePath { get; set; } = "regulatory-archive";
+    /// <summary>
+    /// After a source fails, scheduled checks wait before contacting it again: this many minutes after the first failure,
+    /// doubling with each further failure, up to <see cref="MaxSourceBackoffHours"/>. A manual check ignores the wait.
+    /// Each contact itself makes at most a few attempts (RetryPolicy), so there are never endless requests.
+    /// </summary>
+    public int SourceBackoffMinutes { get; set; } = 30;
+    public int MaxSourceBackoffHours { get; set; } = 24;
 }
 
 /// <summary>
@@ -67,13 +74,14 @@ public sealed class RegulatoryMonitor(
 
         try
         {
-            IReadOnlyList<GazetteIssueRef> issues;
-            try { issues = await gazette.ListIssuesAsync(Log, ct); }
-            catch (Exception e) when (e is not OperationCanceledException)
+            var manual = string.Equals(trigger, "Manual", StringComparison.OrdinalIgnoreCase);
+            IReadOnlyList<GazetteIssueRef> issues = [];
+            var listed = await TrackAsync(db, "dv:issues", "Държавен вестник – списък с броеве", sources.GazetteIssueListUrl, RegulatorySourceKind.StateGazetteMaterial,
+                manual, actor, Log, async () => issues = await gazette.ListIssuesAsync(Log, ct), ct);
+            if (!listed)
             {
                 errors++;
-                Log($"Държавен вестник е недостъпен: {e.Message}. Проверката ще бъде повторена при следващото изпълнение.");
-                issues = [];
+                Log("Държавен вестник не е проверен. Това не означава, че няма нови изменения; проверката ще бъде повторена.");
             }
             Log($"Открити броеве в списъка: {issues.Count}.");
             run.LastIssueSeen = issues.Count > 0 ? $"бр. {issues[0].Number}/{issues[0].Year}" : run.LastIssueSeen;
@@ -113,17 +121,18 @@ public sealed class RegulatoryMonitor(
                 await db.SaveChangesAsync(ct);
             }
 
-            foreach (var page in sources.WatchedPages)
+            foreach (var page in sources.WatchedPages.Where(p => !string.IsNullOrWhiteSpace(p.Url)))
             {
-                try { await WatchPageAsync(db, page, run, actor, Log, ct); }
-                catch (Exception e) when (e is not OperationCanceledException)
+                var ok = await TrackAsync(db, page.Url, page.Name, page.Url, page.Kind, manual, actor, Log, async () =>
                 {
-                    errors++;
-                    Log($"{page.Name} ({page.Url}) е недостъпен: {e.Message}");
-                }
+                    var file = await gazette.DownloadAsync(page.Url, ct);
+                    if (page.Mode == WatchMode.Content) await WatchPageAsync(db, page, file, run, actor, Log, ct);
+                    return true;
+                }, ct);
+                if (!ok) errors++;
             }
 
-            run.Status = errors == 0 ? MonitorRunStatus.Succeeded : (run.IssuesFound + run.DocumentsDownloaded > 0 || issues.Count > 0 ? MonitorRunStatus.PartiallyFailed : MonitorRunStatus.Failed);
+            run.Status = errors == 0 ? MonitorRunStatus.Succeeded : (listed || run.IssuesFound + run.DocumentsDownloaded > 0 ? MonitorRunStatus.PartiallyFailed : MonitorRunStatus.Failed);
         }
         catch (OperationCanceledException)
         {
@@ -239,9 +248,100 @@ public sealed class RegulatoryMonitor(
         return doc;
     }
 
-    private async Task WatchPageAsync(AccAIDbContext db, WatchedPage page, RegulatoryMonitorRun run, string actor, Action<string> log, CancellationToken ct)
+    /// <summary>
+    /// Contacts one official source and records the outcome: Available with the time of the last successful contact, or
+    /// SourceUnavailable with the time and reason of the failure and the time of the next scheduled attempt (growing
+    /// backoff). Returns false when the source was not checked; that is never read as "nothing new".
+    /// </summary>
+    private async Task<bool> TrackAsync<T>(AccAIDbContext db, string key, string name, string url, RegulatorySourceKind kind, bool manual,
+        string actor, Action<string> log, Func<Task<T>> contact, CancellationToken ct)
     {
-        var file = await gazette.DownloadAsync(page.Url, ct);
+        var state = await db.RegulatorySourceStates.FirstOrDefaultAsync(x => x.Key == key, ct);
+        if (state is null)
+        {
+            state = new RegulatorySourceState { Key = Cut(key, 500), Name = Cut(name, 300), Url = Cut(url, 1000), Kind = kind };
+            db.RegulatorySourceStates.Add(state);
+        }
+        state.Name = Cut(name, 300);
+        state.Url = Cut(url, 1000);
+        if (!manual && state.Status == RegulatorySourceStatus.SourceUnavailable && state.NextAttemptAt > Now)
+        {
+            log($"{name}: недостъпен от {state.LastFailureAt:dd.MM.yyyy HH:mm} UTC; следващ опит след {state.NextAttemptAt:dd.MM.yyyy HH:mm} UTC (ръчната проверка не чака).");
+            await db.SaveChangesAsync(ct);
+            return false;
+        }
+
+        state.LastCheckedAt = Now;
+        try
+        {
+            await contact();
+            var recovered = state.Status == RegulatorySourceStatus.SourceUnavailable;
+            state.Status = RegulatorySourceStatus.Available;
+            state.LastSuccessAt = Now;
+            state.ConsecutiveFailures = 0;
+            state.NextAttemptAt = null;
+            state.LastError = null;
+            await db.SaveChangesAsync(ct);
+            if (recovered)
+            {
+                await RegulatoryJournal.AddAsync(db, actor, "SourceAvailableAgain", nameof(RegulatorySourceState), state.Id, new { key, url }, ct);
+                await db.SaveChangesAsync(ct);
+                log($"{name}: отново достъпен.");
+            }
+            return true;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            var wasAvailable = state.Status != RegulatorySourceStatus.SourceUnavailable;
+            state.Status = RegulatorySourceStatus.SourceUnavailable;
+            state.LastFailureAt = Now;
+            state.LastError = Cut(e.Message, 2000);
+            state.ConsecutiveFailures++;
+            var minutes = Math.Min(Math.Max(1, options.SourceBackoffMinutes) * Math.Pow(2, Math.Min(state.ConsecutiveFailures - 1, 16)),
+                Math.Max(1, options.MaxSourceBackoffHours) * 60.0);
+            state.NextAttemptAt = Now.AddMinutes(minutes);
+            await db.SaveChangesAsync(ct);
+            await RegulatoryJournal.AddAsync(db, actor, "SourceUnavailable", nameof(RegulatorySourceState), state.Id,
+                new { key, url, error = state.LastError, state.ConsecutiveFailures, state.LastSuccessAt, state.NextAttemptAt }, ct);
+            if (wasAvailable)
+            {
+                db.RegulatoryNotifications.Add(new RegulatoryNotification
+                {
+                    CreatedAt = Now, Title = $"Източникът е недостъпен: {Cut(name, 200)}", LawName = Cut(name, 500), NeedsApproval = false,
+                    Essence = Cut($"Автоматичната проверка не получи отговор ({e.Message}). Последен успешен контакт: " +
+                                  (state.LastSuccessAt is DateTime ok ? ok.ToString("dd.MM.yyyy HH:mm") + " UTC" : "няма") +
+                                  ". Недостъпността не означава, че няма нови изменения. Официални документи могат да се добавят ръчно.", 2000),
+                });
+            }
+            await db.SaveChangesAsync(ct);
+            log($"{name} ({url}) е недостъпен: {e.Message}. Следващ автоматичен опит: {state.NextAttemptAt:dd.MM.yyyy HH:mm} UTC.");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Extracts the text of a stored original again (for example after an OCR engine was configured). Only for documents
+    /// waiting for manual review; the original and its SHA-256 never change.
+    /// </summary>
+    public async Task<bool> ReextractAsync(AccAIDbContext db, RegulatoryDocument doc, string actor, CancellationToken ct)
+    {
+        if (doc.Status != RegulatoryDocumentStatus.NeedsManualReview) return false;
+        var bytes = await store.ReadVerifiedAsync(doc.StoragePath, doc.Sha256, ct);
+        var text = await DocumentTextExtractor.ExtractAsync(bytes, doc.ContentType, ocr, ct);
+        if (text.Status != RegulatoryDocumentStatus.TextExtracted) return false;
+        doc.ExtractedText = text.Joined;
+        doc.ExtractionMethod = text.Method;
+        doc.PageCount = text.Pages.Count;
+        doc.Status = RegulatoryDocumentStatus.TextExtracted;
+        doc.Error = null;
+        doc.Areas = RegulatoryAreaMap.Join(RegulatoryAreaMap.Classify(doc.Title, string.Join("\n", text.Pages)));
+        await RegulatoryJournal.AddAsync(db, actor, "DocumentTextReextracted", nameof(RegulatoryDocument), doc.Id, new { doc.Sha256, method = text.Method.ToString() }, ct);
+        await db.SaveChangesAsync(ct);
+        return true;
+    }
+
+    private async Task WatchPageAsync(AccAIDbContext db, WatchedPage page, FetchedFile file, RegulatoryMonitorRun run, string actor, Action<string> log, CancellationToken ct)
+    {
         var doc = await ArchiveAsync(db, file, page.Kind, page.Name, page.Url, null, run, actor, log, ct);
         if (doc is { Version: > 1 })
         {

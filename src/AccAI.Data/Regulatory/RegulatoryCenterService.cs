@@ -17,7 +17,9 @@ public sealed record RegulatoryDashboard(
     List<RegulatoryJournalEntry> History,
     List<RegulatoryNotification> Notifications,
     List<RegulatoryMonitorRun> Runs,
-    long? BrokenJournalEntry);
+    long? BrokenJournalEntry,
+    List<RegulatorySourceState> Sources,
+    List<RegulatoryDocument> ManualReview);
 
 /// <summary>Everything the /admin/regulatory-center page reads and does. Each call uses its own short-lived context.</summary>
 public sealed class RegulatoryCenterService(
@@ -48,18 +50,28 @@ public sealed class RegulatoryCenterService(
                     Id = d.Id, Title = d.Title, ActType = d.ActType, SourceUrl = d.SourceUrl, Sha256 = d.Sha256, Version = d.Version, Status = d.Status,
                     DownloadedAt = d.DownloadedAt, Areas = d.Areas, SourceKind = d.SourceKind, PreviousVersionId = d.PreviousVersionId, Error = d.Error,
                     GazetteIssueId = d.GazetteIssueId, PageCount = d.PageCount, ContentType = d.ContentType, ExtractionMethod = d.ExtractionMethod,
+                    UploadedBy = d.UploadedBy, OriginalFileName = d.OriginalFileName, StatedPublishedOn = d.StatedPublishedOn, UploadNote = d.UploadNote,
+                    SourceVerifiedBy = d.SourceVerifiedBy, SourceVerifiedAt = d.SourceVerifiedAt,
                 }).ToListAsync(ct),
             await db.RegulatoryAnalyses.AsNoTracking().Include(a => a.Findings).OrderByDescending(a => a.CreatedAt).Take(30).ToListAsync(ct),
             proposals.Where(p => p.Status is RegulatoryApprovalStatus.Draft or RegulatoryApprovalStatus.PendingApproval or RegulatoryApprovalStatus.NeedsLegalReview).ToList(),
-            proposals.Where(p => p.Status is RegulatoryApprovalStatus.Approved or RegulatoryApprovalStatus.Active or RegulatoryApprovalStatus.Rejected).ToList(),
+            proposals.Where(p => p.Status is RegulatoryApprovalStatus.Approved or RegulatoryApprovalStatus.Scheduled or RegulatoryApprovalStatus.Active or RegulatoryApprovalStatus.Rejected).ToList(),
             all.Where(r => r.ApprovalStatus == RegulatoryApprovalStatus.Active && r.ValidFrom <= today && (r.ValidTo == null || r.ValidTo >= today)).ToList(),
-            all.Where(r => (r.ApprovalStatus == RegulatoryApprovalStatus.Approved) ||
+            all.Where(r => r.ApprovalStatus is RegulatoryApprovalStatus.Approved or RegulatoryApprovalStatus.Scheduled ||
                            (r.ApprovalStatus == RegulatoryApprovalStatus.Active && r.ValidFrom > today)).ToList(),
             all.Where(r => r.ApprovalStatus is RegulatoryApprovalStatus.PendingApproval or RegulatoryApprovalStatus.NeedsLegalReview or RegulatoryApprovalStatus.Draft).ToList(),
             await db.RegulatoryJournal.AsNoTracking().OrderByDescending(j => j.Id).Take(200).ToListAsync(ct),
             await db.RegulatoryNotifications.AsNoTracking().OrderByDescending(n => n.CreatedAt).Take(50).ToListAsync(ct),
             await db.RegulatoryMonitorRuns.AsNoTracking().OrderByDescending(r => r.StartedAt).Take(20).ToListAsync(ct),
-            await RegulatoryJournal.FirstBrokenEntryAsync(db, ct));
+            await RegulatoryJournal.FirstBrokenEntryAsync(db, ct),
+            await db.RegulatorySourceStates.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct),
+            await db.RegulatoryDocuments.AsNoTracking().Where(d => d.Status == RegulatoryDocumentStatus.NeedsManualReview)
+                .OrderByDescending(d => d.DownloadedAt).Take(100)
+                .Select(d => new RegulatoryDocument
+                {
+                    Id = d.Id, Title = d.Title, SourceUrl = d.SourceUrl, Sha256 = d.Sha256, Status = d.Status, DownloadedAt = d.DownloadedAt,
+                    SourceKind = d.SourceKind, Error = d.Error, PageCount = d.PageCount, UploadedBy = d.UploadedBy, OriginalFileName = d.OriginalFileName,
+                }).ToListAsync(ct));
     }
 
     public async Task<List<RegulatoryRule>> RuleHistoryAsync(string code, CancellationToken ct = default)
@@ -214,9 +226,22 @@ public sealed class RegulatoryCenterService(
     /// <summary>Archives an original from one of the official sites by its address (for a manually entered version).</summary>
     public async Task<RegulatoryDocument> ArchiveOfficialUrlAsync(string url, string actor, CancellationToken ct = default)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+        var (uri, kind) = OfficialSource(url);
+        var file = await gazette.DownloadAsync(uri.ToString(), ct);
+        await using var db = createDb(actor);
+        var hash = RegulatoryDocumentStore.Sha256(file.Content);
+        var existing = await db.RegulatoryDocuments.AsNoTracking().FirstOrDefaultAsync(d => d.Sha256 == hash, ct);
+        if (existing is not null) return existing;
+        var idMat = System.Text.RegularExpressions.Regex.Match(uri.Query, @"idMat=(\d+)");
+        return (await monitor.ArchiveAsync(db, file, kind, "", idMat.Success ? idMat.Groups[1].Value : null, null, null, actor, _ => { }, ct))!;
+    }
+
+    /// <summary>The official sources a document may come from; anything else is refused.</summary>
+    public static (Uri Uri, RegulatorySourceKind Kind) OfficialSource(string? url)
+    {
+        if (!Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
             throw new ValidationFailedException(["Въведете пълен https адрес на официалния източник."]);
-        var kind = uri.Host switch
+        var kind = uri.Host.ToLowerInvariant() switch
         {
             "dv.parliament.bg" => RegulatorySourceKind.StateGazetteMaterial,
             "nra.bg" or "www.nra.bg" => RegulatorySourceKind.Nra,
@@ -225,13 +250,74 @@ public sealed class RegulatoryCenterService(
             "eur-lex.europa.eu" => RegulatorySourceKind.EurLex,
             _ => throw new ValidationFailedException(["Адресът не е от официален източник (dv.parliament.bg, nra.bg, nssi.bg, minfin.bg, eur-lex.europa.eu)."]),
         };
-        var file = await gazette.DownloadAsync(uri.ToString(), ct);
+        return (uri, kind);
+    }
+
+    /// <summary>
+    /// Adds an official document by hand (for a source the monitor cannot reach). The file is stored write-once with its
+    /// SHA-256, together with the official address and publication date the person states. It is analysed like any other
+    /// document, but its source counts as verified only after another responsible person confirms it
+    /// (<see cref="ConfirmDocumentSourceAsync"/>); until then no rule from it can be activated.
+    /// </summary>
+    public async Task<RegulatoryDocument> UploadOfficialDocumentAsync(byte[] content, string fileName, string? contentType, string officialUrl,
+        DateOnly? publishedOn, string? title, string? note, string actor, CancellationToken ct = default)
+    {
+        var errors = new List<string>();
+        if (content.Length == 0) errors.Add("Файлът е празен.");
+        if (content.Length > sources.MaxDownloadBytes) errors.Add($"Файлът е по-голям от позволените {sources.MaxDownloadBytes / 1024 / 1024} MB.");
+        if (publishedOn is null) errors.Add("Посочете датата на публикуване в официалния източник.");
+        (Uri Uri, RegulatorySourceKind Kind)? source = null;
+        try { source = OfficialSource(officialUrl); }
+        catch (ValidationFailedException e) { errors.AddRange(e.Errors); }
+        if (errors.Count > 0) throw new ValidationFailedException(errors);
+
+        var type = string.IsNullOrWhiteSpace(contentType) || contentType == "application/octet-stream"
+            ? (DocumentTextExtractor.IsPdf(content, "") ? "application/pdf" : fileName.EndsWith(".htm", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ? "text/html" : "text/plain")
+            : contentType;
         await using var db = createDb(actor);
-        var hash = RegulatoryDocumentStore.Sha256(file.Content);
+        var hash = RegulatoryDocumentStore.Sha256(content);
         var existing = await db.RegulatoryDocuments.AsNoTracking().FirstOrDefaultAsync(d => d.Sha256 == hash, ct);
         if (existing is not null) return existing;
-        var idMat = System.Text.RegularExpressions.Regex.Match(uri.Query, @"idMat=(\d+)");
-        return (await monitor.ArchiveAsync(db, file, kind, "", idMat.Success ? idMat.Groups[1].Value : null, null, null, actor, _ => { }, ct))!;
+
+        var doc = (await monitor.ArchiveAsync(db, new FetchedFile(content, type, source!.Value.Uri.ToString()), RegulatorySourceKind.Manual,
+            title?.Trim() ?? "", null, null, null, actor, _ => { }, ct))!;
+        doc.UploadedBy = actor;
+        doc.OriginalFileName = Path.GetFileName(fileName).Length > 300 ? Path.GetFileName(fileName)[..300] : Path.GetFileName(fileName);
+        doc.StatedPublishedOn = publishedOn;
+        doc.UploadNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        await db.SaveChangesAsync(ct);
+        await RegulatoryJournal.AddAsync(db, actor, "ManualDocumentUploaded", nameof(RegulatoryDocument), doc.Id,
+            new { doc.OriginalFileName, doc.SourceUrl, officialSource = source.Value.Kind.ToString(), publishedOn, doc.Sha256, status = doc.Status.ToString() }, ct);
+        await db.SaveChangesAsync(ct);
+        if (doc.Status is RegulatoryDocumentStatus.TextExtracted or RegulatoryDocumentStatus.NeedsManualReview)
+            await analyzer.AnalyzeAsync(db, doc.Id, actor, ct);
+        return doc;
+    }
+
+    /// <summary>A second responsible person confirms that a file added by hand matches the official publication.</summary>
+    public async Task ConfirmDocumentSourceAsync(int documentId, string actor, CancellationToken ct = default)
+    {
+        await using var db = createDb(actor);
+        var doc = await db.RegulatoryDocuments.SingleAsync(d => d.Id == documentId, ct);
+        if (doc.SourceKind != RegulatorySourceKind.Manual)
+            throw new ValidationFailedException(["Документът е изтеглен автоматично от официалния източник; не се нуждае от ръчно потвърждение."]);
+        if (doc.SourceVerifiedAt is not null) return;
+        if (string.Equals(doc.UploadedBy, actor, StringComparison.OrdinalIgnoreCase))
+            throw new ValidationFailedException(["Източникът трябва да бъде потвърден от друго отговорно лице, не от качилия файла."]);
+        doc.SourceVerifiedBy = actor;
+        doc.SourceVerifiedAt = _clock.GetUtcNow().UtcDateTime;
+        await RegulatoryJournal.AddAsync(db, actor, "DocumentSourceVerified", nameof(RegulatoryDocument), doc.Id, new { doc.SourceUrl, doc.Sha256, doc.StatedPublishedOn }, ct);
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Tries the text extraction again for a document waiting for manual review (after OCR was configured).</summary>
+    public async Task<bool> ReextractAsync(int documentId, string actor, CancellationToken ct = default)
+    {
+        await using var db = createDb(actor);
+        var doc = await db.RegulatoryDocuments.SingleAsync(d => d.Id == documentId, ct);
+        if (!await monitor.ReextractAsync(db, doc, actor, ct)) return false;
+        await analyzer.AnalyzeAsync(db, doc.Id, actor, ct);
+        return true;
     }
 
     public async Task MarkNotificationsReadAsync(string actor, CancellationToken ct = default)

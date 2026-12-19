@@ -31,7 +31,29 @@ public sealed partial class RegulatoryDocumentAnalyzer(IRegulatoryAi? ai = null,
             PromulgationDate = issue?.PublishedOn,
         };
 
-        if (doc.Status is RegulatoryDocumentStatus.Corrupt or RegulatoryDocumentStatus.NeedsOcr || string.IsNullOrWhiteSpace(doc.ExtractedText))
+        if (doc.Status is RegulatoryDocumentStatus.NeedsManualReview ||
+            (doc.Status != RegulatoryDocumentStatus.Corrupt && string.IsNullOrWhiteSpace(doc.ExtractedText?.Replace("\f", ""))))
+        {
+            // No extractable text: not "analysed", and no conclusion that the act changes nothing. A person reads the original.
+            analysis.Status = AnalysisStatus.NeedsManualReview;
+            analysis.Error = doc.Error ?? "Документът няма извличаем текст.";
+            analysis.ReviewReasons = "Нужен е ръчен преглед на оригинала: текстът не може да бъде извлечен автоматично (OCR не е включен). " +
+                                     "Не е направен извод дали актът съдържа нормативни изменения.";
+            db.RegulatoryAnalyses.Add(analysis);
+            await db.SaveChangesAsync(ct);
+            await RegulatoryJournal.AddAsync(db, actor, "AnalysisNeedsManualReview", nameof(RegulatoryAnalysis), analysis.Id, new { doc.Id, analysis.Error }, ct);
+            if (notifier is not null)
+                await notifier.NotifyAsync(db, new RegulatoryNotification
+            {
+                CreatedAt = Now, Title = "Документ за ръчен преглед: " + (doc.Title.Length > 0 ? doc.Title : doc.SourceUrl),
+                LawName = doc.Title, GazetteIssue = analysis.GazetteIssue ?? "", DocumentId = doc.Id, NeedsApproval = true,
+                Essence = "Текстът не може да бъде извлечен автоматично (OCR не е включен). Отворете оригинала и прегледайте го ръчно; " +
+                          "системата не е направила извод за липса на изменения.",
+                }, doc, actor, ct);
+            await db.SaveChangesAsync(ct);
+            return analysis;
+        }
+        if (doc.Status is RegulatoryDocumentStatus.Corrupt || string.IsNullOrWhiteSpace(doc.ExtractedText))
         {
             analysis.Status = AnalysisStatus.Failed;
             analysis.Error = doc.Error ?? "Документът няма четим текст.";

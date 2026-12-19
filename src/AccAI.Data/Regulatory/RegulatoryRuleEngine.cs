@@ -38,7 +38,7 @@ public sealed class RegulatoryRuleEngine(AccAIDbContext db, TimeProvider? clock 
     private DateOnly Today => DateOnly.FromDateTime(_clock.GetLocalNow().DateTime);
 
     private static readonly RegulatoryApprovalStatus[] Candidate =
-        [RegulatoryApprovalStatus.Draft, RegulatoryApprovalStatus.PendingApproval, RegulatoryApprovalStatus.NeedsLegalReview, RegulatoryApprovalStatus.Approved];
+        [RegulatoryApprovalStatus.Draft, RegulatoryApprovalStatus.PendingApproval, RegulatoryApprovalStatus.NeedsLegalReview, RegulatoryApprovalStatus.Approved, RegulatoryApprovalStatus.Scheduled];
 
     /// <summary>Loads the verified static tables as the first versions, once. Returns how many rows were added.</summary>
     public async Task<int> SeedBaselineAsync(CancellationToken ct = default)
@@ -173,9 +173,11 @@ public sealed class RegulatoryRuleEngine(AccAIDbContext db, TimeProvider? clock 
 
     private async Task<ActivationContext> ContextAsync(RegulatoryRule rule, bool reviewerConfirmedSource, CancellationToken ct)
     {
+        // Verified source: an archived original with the same SHA-256 that came from an official host, or a file added
+        // by hand that another responsible person has compared with the official publication.
         var sourceOk = rule.SourceHash is not null && await db.RegulatoryDocuments.AnyAsync(d =>
-            d.Sha256 == rule.SourceHash && d.SourceKind != RegulatorySourceKind.Manual &&
-            d.Status != RegulatoryDocumentStatus.Corrupt && d.Status != RegulatoryDocumentStatus.NeedsOcr, ct);
+            d.Sha256 == rule.SourceHash && (d.SourceKind != RegulatorySourceKind.Manual || d.SourceVerifiedAt != null) &&
+            d.Status != RegulatoryDocumentStatus.Corrupt && d.Status != RegulatoryDocumentStatus.NeedsManualReview, ct);
 
         var findingOk = reviewerConfirmedSource;
         if (!findingOk && rule.ProposalId is int pid)
@@ -228,7 +230,7 @@ public sealed class RegulatoryRuleEngine(AccAIDbContext db, TimeProvider? clock 
 
         rule.ActivationDate = activationDate;
         rule.StatusReason = null;
-        rule.ApprovalStatus = RegulatoryApprovalStatus.Approved;
+        rule.ApprovalStatus = activationDate is DateOnly later && later > Today ? RegulatoryApprovalStatus.Scheduled : RegulatoryApprovalStatus.Approved;
         await RegulatoryJournal.AddAsync(db, approver, "RuleVersionApproved", nameof(RegulatoryRule), rule.Id,
             new { rule.RuleCode, rule.Version, rule.Value, rule.ValidFrom, activationDate, reviewerConfirmedSource }, ct);
         if (activationDate is null || activationDate <= Today) await ActivateAsync(rule, approver, ct);
@@ -299,9 +301,10 @@ public sealed class RegulatoryRuleEngine(AccAIDbContext db, TimeProvider? clock 
     public async Task ScheduleAsync(int ruleId, string actor, DateOnly activationDate, CancellationToken ct = default)
     {
         var rule = await db.RegulatoryRules.SingleAsync(r => r.Id == ruleId, ct);
-        if (rule.ApprovalStatus != RegulatoryApprovalStatus.Approved)
+        if (rule.ApprovalStatus is not (RegulatoryApprovalStatus.Approved or RegulatoryApprovalStatus.Scheduled))
             throw new ValidationFailedException(["Само одобрена и още неактивна версия може да бъде насрочена."]);
         rule.ActivationDate = activationDate;
+        rule.ApprovalStatus = activationDate > Today ? RegulatoryApprovalStatus.Scheduled : RegulatoryApprovalStatus.Approved;
         await RegulatoryJournal.AddAsync(db, actor, "ActivationScheduled", nameof(RegulatoryRule), rule.Id, new { rule.RuleCode, rule.Version, activationDate }, ct);
         await SyncProposalAsync(rule, actor, ct);
         await db.SaveChangesAsync(ct);
@@ -313,7 +316,8 @@ public sealed class RegulatoryRuleEngine(AccAIDbContext db, TimeProvider? clock 
     /// </summary>
     public async Task<List<RegulatoryRule>> ActivateDueAsync(DateOnly today, string actor = "system:scheduler", CancellationToken ct = default)
     {
-        var due = await db.RegulatoryRules.Where(r => r.ApprovalStatus == RegulatoryApprovalStatus.Approved && (r.ActivationDate == null || r.ActivationDate <= today))
+        var due = await db.RegulatoryRules.Where(r => (r.ApprovalStatus == RegulatoryApprovalStatus.Approved || r.ApprovalStatus == RegulatoryApprovalStatus.Scheduled) &&
+                        (r.ActivationDate == null || r.ActivationDate <= today))
             .OrderBy(r => r.RuleCode).ThenBy(r => r.Version).ToListAsync(ct);
         var done = new List<RegulatoryRule>();
         foreach (var rule in due)

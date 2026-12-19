@@ -13,8 +13,8 @@
 {
     <p class="muted">
         Тази страница е за отговорните лица по нормативните промени на сървъра.
-        @(Access.IsConfigured ? "Вашият потребител не е в списъка Regulatory:Administrators." : "Списъкът Regulatory:Administrators в настройките на сървъра е празен.")
     </p>
+    <div class="alert @(Access.IsConfigured ? "" : "error")">@RegulatoryAccess.Explain(Access.Check(S.User?.UserName))</div>
 }
 else if (_d is null)
 {
@@ -48,10 +48,20 @@ else
         <div class="card"><div class="label">Новооткрити актове</div><div class="value">@_d.NewDocuments.Count(x => x.Status != RegulatoryDocumentStatus.NotRelevant)</div></div>
         <div class="card"><div class="label">Анализирани изменения</div><div class="value">@_d.Analyses.Count</div></div>
         <div class="card"><div class="label">Непроверени предложения</div><div class="value">@_d.OpenProposals.Count</div></div>
-        <div class="card"><div class="label">Одобрени промени</div><div class="value">@_d.DecidedProposals.Count(p => p.Status is RegulatoryApprovalStatus.Approved or RegulatoryApprovalStatus.Active)</div></div>
+        <div class="card"><div class="label">Одобрени промени</div><div class="value">@_d.DecidedProposals.Count(p => p.Status is RegulatoryApprovalStatus.Approved or RegulatoryApprovalStatus.Scheduled or RegulatoryApprovalStatus.Active)</div></div>
         <div class="card"><div class="label">Активни правила (днес)</div><div class="value">@_d.ActiveRules.Count</div></div>
         <div class="card"><div class="label">Чакащи бъдещи промени</div><div class="value">@_d.FutureRules.Count</div></div>
+        <div class="card"><div class="label">Недостъпни източници</div><div class="value">@_d.Sources.Count(x => x.Status == RegulatorySourceStatus.SourceUnavailable)</div>
+            <div class="small muted">от @_d.Sources.Count наблюдавани</div></div>
+        <div class="card"><div class="label">За ръчен преглед (без текст)</div><div class="value">@_d.ManualReview.Count</div></div>
     </div>
+    @if (_d.Sources.Any(x => x.Status == RegulatorySourceStatus.SourceUnavailable))
+    {
+        <div class="alert error">
+            Недостъпни източници: @string.Join(", ", _d.Sources.Where(x => x.Status == RegulatorySourceStatus.SourceUnavailable).Select(x => x.Name)).
+            Недостъпността не означава, че няма нови изменения. Официални документи могат да се добавят ръчно в раздел „Източници и ръчно добавяне“.
+        </div>
+    }
 
     <div class="tabs">
         @foreach (var (key, label) in Tabs)
@@ -78,7 +88,15 @@ else
                         {
                             <tr>
                                 <td class="nowrap">@doc.DownloadedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
-                                <td>@doc.Title<div class="small muted">@doc.SourceKind · @doc.ExtractionMethod · @doc.PageCount стр. @(doc.Error is null ? "" : " · " + doc.Error)</div></td>
+                                <td>@doc.Title<div class="small muted">@doc.SourceKind · @doc.ExtractionMethod · @doc.PageCount стр. @(doc.Error is null ? "" : " · " + doc.Error)</div>
+                                    @if (doc.SourceKind == RegulatorySourceKind.Manual)
+                                    {
+                                        <div class="small">Ръчно добавен от @doc.UploadedBy (@doc.OriginalFileName), публикуван @(doc.StatedPublishedOn is { } sp ? Date(sp) : "—") ·
+                                            @if (doc.SourceVerifiedAt is null) { <span class="badge warn">източникът не е потвърден</span> }
+                                            else { <span class="badge ok">Verified от @doc.SourceVerifiedBy</span> }
+                                        </div>
+                                    }
+                                </td>
                                 <td class="small">@string.Join(", ", RegulatoryAreaMap.Parse(doc.Areas).Select(RegulatoryAreaMap.Label))</td>
                                 <td>v@(doc.Version)</td>
                                 <td><span class="badge">@DocStatus(doc.Status)</span></td>
@@ -87,6 +105,10 @@ else
                                     <a href="/admin/regulatory-center/documents/@doc.Id/original" target="_blank" rel="noopener">Виж оригиналния документ</a>
                                     <a href="@doc.SourceUrl" target="_blank" rel="noopener noreferrer">Източник</a>
                                     <button class="link" disabled="@Busy" @onclick="() => AnalyzeAsync(doc.Id)">Анализирай документа</button>
+                                    @if (doc.SourceKind == RegulatorySourceKind.Manual && doc.SourceVerifiedAt is null && !string.Equals(doc.UploadedBy, Me, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        <button class="link" disabled="@Busy" @onclick="() => ConfirmSourceAsync(doc.Id)">Потвърди източника</button>
+                                    }
                                     @if (doc.PreviousVersionId is not null)
                                     {
                                         <button class="link" @onclick="() => CompareAsync(doc.Id)">Сравни редакциите</button>
@@ -177,9 +199,82 @@ else
                 </div>
                 <div class="toolbar">
                     <label class="grow">Адрес на официалния източник<input @bind="_m.Url" placeholder="https://dv.parliament.bg/DVWeb/showMaterialDV.jsp?idMat=…" /></label>
+                    <label>или ръчно добавен документ
+                        <select @bind="_m.DocumentId">
+                            <option value="">—</option>
+                            @foreach (var d in _d.NewDocuments.Where(x => x.SourceKind == RegulatorySourceKind.Manual))
+                            {
+                                <option value="@d.Id">@(d.OriginalFileName ?? d.Title) (@d.Sha256[..8]…)</option>
+                            }
+                        </select>
+                    </label>
                     <button disabled="@Busy" @onclick="ProposeManualAsync">Подготви версия</button>
                 </div>
             </details>
+            break;
+
+        case "sources":
+            <p class="muted">
+                SourceUnavailable означава, че автоматичната проверка не е получила отговор; това не означава, че няма нови изменения.
+                Автоматичните опити след грешка се разреждат (30 мин., 1 ч., 2 ч. … до 24 ч.); „Провери сега“ не чака.
+            </p>
+            <div class="table-wrap">
+                <table class="grid">
+                    <thead><tr><th>Източник</th><th>Статус</th><th>Последен успешен контакт</th><th>Последна неуспешна проверка</th><th>Грешка</th><th>Следващ автоматичен опит</th></tr></thead>
+                    <tbody>
+                        @if (_d.Sources.Count == 0) { <tr><td colspan="6" class="muted">Още няма проверки.</td></tr> }
+                        @foreach (var src in _d.Sources)
+                        {
+                            <tr>
+                                <td>@src.Name<div class="small"><a href="@src.Url" target="_blank" rel="noopener noreferrer">@src.Url</a></div></td>
+                                <td><span class="badge @(src.Status == RegulatorySourceStatus.Available ? "ok" : "warn")">@SourceStatusText(src.Status)</span></td>
+                                <td class="nowrap">@Time(src.LastSuccessAt)</td>
+                                <td class="nowrap">@Time(src.LastFailureAt)</td>
+                                <td class="small">@src.LastError</td>
+                                <td class="nowrap">@(src.Status == RegulatorySourceStatus.SourceUnavailable ? Time(src.NextAttemptAt) : "—")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <h2>Документи за ръчен преглед (NeedsManualReview)</h2>
+            <p class="small muted">Текстът им не може да бъде извлечен автоматично (OCR не е включен). Не са отбелязани като анализирани и от тях не е направен извод за липса на изменения.</p>
+            @if (_d.ManualReview.Count == 0) { <p class="muted">Няма.</p> }
+            @foreach (var doc in _d.ManualReview)
+            {
+                <div class="card" style="margin-bottom:8px">
+                    <strong>@(doc.Title.Length > 0 ? doc.Title : doc.OriginalFileName ?? doc.SourceUrl)</strong>
+                    <div class="small muted">@doc.DownloadedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm") · @doc.SourceKind · @doc.PageCount стр. · SHA-256 <code>@doc.Sha256[..12]…</code></div>
+                    <div class="small">@doc.Error</div>
+                    <div style="display:flex; gap:10px">
+                        <a href="/admin/regulatory-center/documents/@doc.Id/original" target="_blank" rel="noopener">Виж оригиналния документ</a>
+                        <a href="@doc.SourceUrl" target="_blank" rel="noopener noreferrer">Източник</a>
+                        <button class="link" disabled="@Busy" @onclick="() => ReextractAsync(doc.Id)">Опитай извличане на текста отново</button>
+                    </div>
+                </div>
+            }
+
+            <h2>Ръчно добавяне на официален документ</h2>
+            <div class="card">
+                <p class="small muted">
+                    За източници, които не отговарят на автоматичната проверка. Файлът се пази непроменен със SHA-256, заедно с официалния адрес и датата на публикуване.
+                    Правила от него не могат да се активират, докато друго отговорно лице не потвърди източника и промяната не бъде одобрена.
+                </p>
+                <div class="toolbar">
+                    <label class="grow">Официален адрес на документа<input @bind="_u.Url" placeholder="https://www.minfin.bg/…" /></label>
+                    <label>Дата на публикуване<input type="date" @bind="_u.PublishedOn" /></label>
+                </div>
+                <div class="toolbar">
+                    <label class="grow">Заглавие (по избор)<input @bind="_u.Title" /></label>
+                    <label class="grow">Бележка (по избор)<input @bind="_u.Note" /></label>
+                </div>
+                <div class="toolbar">
+                    <label>Файл (PDF, HTML или текст)<InputFile OnChange="PickFileAsync" accept=".pdf,.htm,.html,.txt,.xml" /></label>
+                    @if (_u.FileName is not null) { <span class="small">@_u.FileName · @(_u.Content!.Length / 1024) KB</span> }
+                    <button disabled="@(Busy || _u.Content is null)" @onclick="UploadAsync">Добави документа</button>
+                </div>
+            </div>
             break;
 
         case "history":
@@ -230,7 +325,7 @@ else
     private static readonly (string, string)[] Tabs =
     [
         ("dashboard", "Известия"), ("proposals", "Предложения"), ("documents", "Документи и анализи"),
-        ("rules", "Нормативни правила"), ("history", "История и одит"), ("runs", "Проверки"),
+        ("rules", "Нормативни правила"), ("sources", "Източници и ръчно добавяне"), ("history", "История и одит"), ("runs", "Проверки"),
     ];
 
     private RegulatoryDashboard? _d;
@@ -243,6 +338,18 @@ else
     private readonly Dictionary<int, bool> _confirmed = new();
     private readonly Dictionary<int, string> _reason = new();
     private readonly ManualRule _m = new();
+    private readonly ManualUpload _u = new();
+
+    private sealed class ManualUpload
+    {
+        public string Url { get; set; } = "";
+        public DateOnly? PublishedOn { get; set; }
+        public string Title { get; set; } = "";
+        public string Note { get; set; } = "";
+        public string? FileName { get; set; }
+        public string? ContentType { get; set; }
+        public byte[]? Content { get; set; }
+    }
 
     private sealed class ManualRule
     {
@@ -255,6 +362,7 @@ else
         public string Paragraph { get; set; } = "";
         public string Gazette { get; set; } = "";
         public string Url { get; set; } = "";
+        public int? DocumentId { get; set; }
     }
 
     protected override bool NeedsCompany => false;
@@ -278,6 +386,41 @@ else
         var run = await Center.CheckNowAsync(Me);
         Notice = $"Проверката завърши: {StatusText(run.Status)}; нови броеве {run.IssuesFound}, документи {run.DocumentsDownloaded}, дубликати {run.Duplicates}.";
     }, "Проверката завърши.");
+
+    private Task ConfirmSourceAsync(int id) => Do(() => Center.ConfirmDocumentSourceAsync(id, Me), "Източникът е потвърден.");
+
+    private Task ReextractAsync(int id) => Do(async () =>
+    {
+        Notice = await Center.ReextractAsync(id, Me)
+            ? "Текстът е извлечен и документът е анализиран."
+            : "Текстът все още не може да бъде извлечен автоматично (OCR не е включен). Документът остава за ръчен преглед.";
+    }, "");
+
+    private const long MaxManualUpload = 50 * 1024 * 1024;
+
+    private async Task PickFileAsync(InputFileChangeEventArgs e)
+    {
+        _u.Content = null;
+        _u.FileName = null;
+        await TryAsync(async () =>
+        {
+            if (!Access.IsAdministrator(S.User?.UserName)) return;
+            if (e.File.Size > MaxManualUpload) throw new ValidationFailedException([$"Файлът е по-голям от {MaxManualUpload / 1024 / 1024} MB."]);
+            using var ms = new MemoryStream();
+            await e.File.OpenReadStream(MaxManualUpload).CopyToAsync(ms);
+            _u.Content = ms.ToArray();
+            _u.FileName = e.File.Name;
+            _u.ContentType = e.File.ContentType;
+        });
+    }
+
+    private Task UploadAsync() => Do(async () =>
+    {
+        var doc = await Center.UploadOfficialDocumentAsync(_u.Content!, _u.FileName!, _u.ContentType, _u.Url, _u.PublishedOn, _u.Title, _u.Note, Me);
+        Notice = $"Документът е добавен (SHA-256 {doc.Sha256[..12]}…, {DocStatus(doc.Status)}). Източникът трябва да бъде потвърден от друго отговорно лице.";
+        _u.Content = null;
+        _u.FileName = null;
+    }, "");
 
     private Task AnalyzeAsync(int id) => Do(() => Center.AnalyzeAsync(id, Me), "Документът е анализиран.");
     private Task MarkReadAsync() => Do(() => Center.MarkNotificationsReadAsync(Me), "Известията са отбелязани като прочетени.");
@@ -323,7 +466,9 @@ else
         var def = RuleCatalog.Find(_m.Code)!;
         if (BulgarianLegalDates.Amount(_m.Value) is not decimal value) throw new ValidationFailedException(["Въведете стойност."]);
         if (_m.From is not DateOnly from) throw new ValidationFailedException(["Въведете дата на влизане в сила."]);
-        var doc = await Center.ArchiveOfficialUrlAsync(_m.Url, Me);
+        var doc = _m.DocumentId is int docId
+            ? _d!.NewDocuments.Single(x => x.Id == docId)
+            : await Center.ArchiveOfficialUrlAsync(_m.Url, Me);
         var rule = await Center.ProposeManualVersionAsync(new RuleDraft(def.Code, value, def.Unit, from, _m.To, _m.Act, _m.Article, _m.Paragraph,
             doc.SourceUrl, doc.Sha256, null, _m.Gazette), Me);
         Notice = $"Подготвена е версия {rule.Version} на {rule.RuleCode} ({StatusName(rule.ApprovalStatus)}). Нужно е одобрение от друго отговорно лице.";
@@ -338,7 +483,7 @@ else
                 <summary>
                     <span class="badge">@(p.Kind == RegulatoryChangeKind.Parameter ? "А. Параметър" : "Б. Логика")</span>
                     <strong>@p.Title</strong> · @RegulatoryAreaMap.Label(p.Area) · в сила от @(p.EffectiveDate is { } e ? Date(e) : "неустановено")
-                    <span class="badge @(p.Status is RegulatoryApprovalStatus.Active or RegulatoryApprovalStatus.Approved ? "ok" : "warn")">@StatusName(p.Status)</span>
+                    <span class="badge @(p.Status is RegulatoryApprovalStatus.Active or RegulatoryApprovalStatus.Approved or RegulatoryApprovalStatus.Scheduled ? "ok" : "warn")">@StatusName(p.Status)</span>
                 </summary>
                 <p class="small" style="white-space:pre-wrap">@p.Summary</p>
                 @if (!string.IsNullOrWhiteSpace(p.ReviewReasons)) { <p class="small" style="color:#9a5b00">@p.ReviewReasons</p> }
@@ -362,7 +507,7 @@ else
                         <button class="link" @onclick="() => SaveChecksAsync(p)">Запиши проверките</button>
                     </div>
                 }
-                @if (p.Status is RegulatoryApprovalStatus.PendingApproval or RegulatoryApprovalStatus.NeedsLegalReview or RegulatoryApprovalStatus.Draft or RegulatoryApprovalStatus.Approved)
+                @if (p.Status is RegulatoryApprovalStatus.PendingApproval or RegulatoryApprovalStatus.NeedsLegalReview or RegulatoryApprovalStatus.Draft or RegulatoryApprovalStatus.Approved or RegulatoryApprovalStatus.Scheduled)
                 {
                     <div class="toolbar">
                         @if (p.Kind == RegulatoryChangeKind.Parameter)
@@ -371,7 +516,7 @@ else
                                 @onchange="e => _activation[p.Id] = DateOnly.TryParse((string?)e.Value, out var d) ? d : null" /></label>
                             <label><input type="checkbox" checked="@_confirmed.GetValueOrDefault(p.Id)" @onchange="e => _confirmed[p.Id] = (bool)e.Value!" /> Сверих стойността, датата и основанието с оригинала</label>
                         }
-                        @if (p.Status != RegulatoryApprovalStatus.Approved)
+                        @if (p.Status is not (RegulatoryApprovalStatus.Approved or RegulatoryApprovalStatus.Scheduled))
                         {
                             <button disabled="@Busy" @onclick="() => ApproveAsync(p)">Одобри промяна</button>
                         }
@@ -434,13 +579,21 @@ else
         RegulatoryApprovalStatus.Draft => "Чернова",
         RegulatoryApprovalStatus.PendingApproval => "Чака одобрение",
         RegulatoryApprovalStatus.NeedsLegalReview => "NeedsLegalReview",
-        RegulatoryApprovalStatus.Approved => "Одобрена (насрочена)",
+        RegulatoryApprovalStatus.Approved => "Approved (одобрена)",
+        RegulatoryApprovalStatus.Scheduled => "Scheduled (одобрена, с бъдеща дата)",
         RegulatoryApprovalStatus.Active => "Активна",
         RegulatoryApprovalStatus.Rejected => "Отхвърлена",
         RegulatoryApprovalStatus.Superseded => "Заменена",
         RegulatoryApprovalStatus.RolledBack => "Върната",
         _ => s.ToString(),
     };
+
+    private static string SourceStatusText(RegulatorySourceStatus s) => s switch
+    {
+        RegulatorySourceStatus.Available => "достъпен", RegulatorySourceStatus.SourceUnavailable => "SourceUnavailable", _ => "непроверен",
+    };
+
+    private static string Time(DateTime? t) => t is DateTime v ? DateTime.SpecifyKind(v, DateTimeKind.Utc).ToLocalTime().ToString("dd.MM.yyyy HH:mm") : "—";
 
     private static string StatusText(MonitorRunStatus s) => s switch
     {
@@ -451,14 +604,15 @@ else
     private static string DocStatus(RegulatoryDocumentStatus s) => s switch
     {
         RegulatoryDocumentStatus.Downloaded => "изтеглен", RegulatoryDocumentStatus.TextExtracted => "текстът е извлечен",
-        RegulatoryDocumentStatus.NeedsOcr => "нужно е OCR", RegulatoryDocumentStatus.Corrupt => "повреден",
+        RegulatoryDocumentStatus.NeedsManualReview => "NeedsManualReview (без извличаем текст)", RegulatoryDocumentStatus.Corrupt => "повреден",
         RegulatoryDocumentStatus.Analyzed => "анализиран", RegulatoryDocumentStatus.NotRelevant => "не е относим",
         RegulatoryDocumentStatus.DuplicateAct => "дублиран акт", _ => s.ToString(),
     };
 
     private static string AnalysisText(AnalysisStatus s) => s switch
     {
-        AnalysisStatus.Succeeded => "анализиран", AnalysisStatus.Failed => "неуспешен", _ => "NeedsLegalReview",
+        AnalysisStatus.Succeeded => "анализиран", AnalysisStatus.Failed => "неуспешен",
+        AnalysisStatus.NeedsManualReview => "NeedsManualReview", _ => "NeedsLegalReview",
     };
 
     private static string FindingText(FindingKind k) => k switch

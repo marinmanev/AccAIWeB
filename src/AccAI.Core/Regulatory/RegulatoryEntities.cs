@@ -91,6 +91,39 @@ public class RegulatoryDocument
     public string Areas { get; set; } = "";
     public int? DuplicateOfId { get; set; }
     public string? Error { get; set; }
+    /// <summary>For a file added by hand: who added it, and the official source and date the person stated.</summary>
+    public string? UploadedBy { get; set; }
+    public string? OriginalFileName { get; set; }
+    public DateOnly? StatedPublishedOn { get; set; }
+    public string? UploadNote { get; set; }
+    /// <summary>
+    /// Verified: the content is confirmed to come from the official source. Downloaded by the monitor from an official
+    /// host = verified by origin. A file added by hand is verified only after another responsible person compares it
+    /// with the official publication.
+    /// </summary>
+    public string? SourceVerifiedBy { get; set; }
+    public DateTime? SourceVerifiedAt { get; set; }
+
+    public bool IsSourceVerified => SourceKind != RegulatorySourceKind.Manual || SourceVerifiedAt is not null;
+}
+
+/// <summary>The state of one official source: when it last answered and when it last failed.</summary>
+public class RegulatorySourceState
+{
+    public int Id { get; set; }
+    /// <summary>Stable key, e.g. "dv:issues" or the URL of a watched page.</summary>
+    public string Key { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Url { get; set; } = "";
+    public RegulatorySourceKind Kind { get; set; }
+    public RegulatorySourceStatus Status { get; set; }
+    public DateTime? LastSuccessAt { get; set; }
+    public DateTime? LastFailureAt { get; set; }
+    public DateTime? LastCheckedAt { get; set; }
+    public string? LastError { get; set; }
+    public int ConsecutiveFailures { get; set; }
+    /// <summary>Scheduled checks skip the source until then (growing backoff); a manual check ignores it.</summary>
+    public DateTime? NextAttemptAt { get; set; }
 }
 
 /// <summary>One run of the monitor, scheduled or manual. Every run is logged.</summary>
