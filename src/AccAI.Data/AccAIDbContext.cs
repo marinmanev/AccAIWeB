@@ -1,5 +1,7 @@
 using System.Text.Json;
 using AccAI.Core.Entities;
+using AccAI.Core.Regulatory;
+using AccAI.Data.Regulatory;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -57,6 +59,19 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     public DbSet<TaxDifference> TaxDifferences => Set<TaxDifference>();
     public DbSet<TaxDifferenceReversal> TaxDifferenceReversals => Set<TaxDifferenceReversal>();
     public DbSet<RetentionRecord> RetentionRecords => Set<RetentionRecord>();
+
+    // Regulatory Intelligence Center: global (not per office), written only by the server's regulatory services.
+    public DbSet<RegulatoryRule> RegulatoryRules => Set<RegulatoryRule>();
+    public DbSet<GazetteIssue> GazetteIssues => Set<GazetteIssue>();
+    public DbSet<RegulatoryDocument> RegulatoryDocuments => Set<RegulatoryDocument>();
+    public DbSet<RegulatoryMonitorRun> RegulatoryMonitorRuns => Set<RegulatoryMonitorRun>();
+    public DbSet<RegulatoryAnalysis> RegulatoryAnalyses => Set<RegulatoryAnalysis>();
+    public DbSet<RegulatoryFinding> RegulatoryFindings => Set<RegulatoryFinding>();
+    public DbSet<RegulatoryChangeProposal> RegulatoryChangeProposals => Set<RegulatoryChangeProposal>();
+    public DbSet<RegulatoryAffectedModule> RegulatoryAffectedModules => Set<RegulatoryAffectedModule>();
+    public DbSet<RegulatoryNotification> RegulatoryNotifications => Set<RegulatoryNotification>();
+    public DbSet<RegulatoryJournalEntry> RegulatoryJournal => Set<RegulatoryJournalEntry>();
+    public DbSet<RegulatorySourceState> RegulatorySourceStates => Set<RegulatorySourceState>();
 
     public string CurrentUserName => _user.UserName;
 
@@ -186,6 +201,8 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
 
         b.Entity<Contact>().Ignore(c => c.IsEu);
         b.Entity<Account>().Ignore(a => a.Section);
+
+        RegulatoryModel.Configure(b);
     }
 
     private void ApplyCompanyFilter<T>(ModelBuilder b) where T : class =>
@@ -293,12 +310,14 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     public Task<int> SaveChangesWithoutAuditAsync(CancellationToken ct = default)
     {
         GuardOffice();
+        RegulatoryModel.Guard(this);
         return base.SaveChangesAsync(true, ct);
     }
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         GuardOffice();
+        RegulatoryModel.Guard(this);
         var audit = CollectAudit();
         var result = base.SaveChanges(acceptAllChangesOnSuccess);
         if (WriteAudit(audit)) base.SaveChanges(acceptAllChangesOnSuccess);
@@ -308,6 +327,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken ct = default)
     {
         GuardOffice();
+        RegulatoryModel.Guard(this);
         var audit = CollectAudit();
         var result = await base.SaveChangesAsync(acceptAllChangesOnSuccess, ct);
         if (WriteAudit(audit)) await base.SaveChangesAsync(acceptAllChangesOnSuccess, ct);
@@ -321,6 +341,8 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
         foreach (var e in ChangeTracker.Entries())
         {
             if (e.Entity is AuditEntry || e.State is EntityState.Unchanged or EntityState.Detached) continue;
+            // Regulatory rows have their own append-only, hash-chained journal.
+            if (RegulatoryModel.IsRegulatory(e.Entity)) continue;
             var changes = e.Properties
                 .Where(p => e.State != EntityState.Modified || p.IsModified)
                 .Where(p => p.Metadata.Name is not (nameof(User.PasswordHash) or nameof(Office.AssistantKeyProtected)))

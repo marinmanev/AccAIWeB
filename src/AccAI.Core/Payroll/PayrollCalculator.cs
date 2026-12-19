@@ -13,10 +13,12 @@ public static class PayrollCalculator
     public static Payslip Calculate(
         Employee e, Company company, int year, int month, IEnumerable<Absence> absences, decimal bonus = 0,
         IReadOnlyDictionary<DateOnly, decimal>? paidLeaveDailyBases = null,
-        IReadOnlyDictionary<DateOnly, decimal>? sickLeaveDailyBases = null)
+        IReadOnlyDictionary<DateOnly, decimal>? sickLeaveDailyBases = null,
+        PayrollRates? rates = null)
     {
         var monthEnd = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
-        var rates = PayrollRates.For(monthEnd);
+        // The caller passes the rates resolved from the versioned rule store; without them the verified static table applies.
+        rates ??= PayrollRates.For(monthEnd);
         var p = Earnings(e, year, month, absences, bonus, paidLeaveDailyBases, sickLeaveDailyBases, rates.EmployerSickPayPercent);
 
         // Employer-paid sick remuneration under КСО art. 40(5) is included in insurable income.

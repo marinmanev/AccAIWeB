@@ -64,6 +64,13 @@ public static class DataTransfer
 
     public sealed record CompanyFileInfo(string Name, string Eik);
 
+    /// <summary>Global tables of the Regulatory Intelligence Center, children first.</summary>
+    internal static readonly string[] RegulatoryTables =
+    [
+        "RegulatoryAffectedModules", "RegulatoryNotifications", "RegulatoryChangeProposals", "RegulatoryFindings",
+        "RegulatoryAnalyses", "RegulatoryRules", "RegulatoryDocuments", "GazetteIssues", "RegulatoryMonitorRuns", "RegulatoryJournal", "RegulatorySourceStates",
+    ];
+
     // ---------- Full backup ----------
 
     /// <summary>Copies the whole database (all companies and users), safe while the program is open.</summary>
@@ -113,6 +120,8 @@ public static class DataTransfer
             DeleteCompanies(c, tx, "<>", companyId);
             Exec(c, "DELETE FROM Users", tx);
             Exec(c, "DELETE FROM AuditLog WHERE CompanyId IS NULL", tx);
+            // Regulatory data is the server's, not the company's: it is never written into a company file.
+            foreach (var t in RegulatoryTables) Exec(c, $"DELETE FROM \"{t}\"", tx);
             tx.Commit();
             Exec(c, "VACUUM");
         }

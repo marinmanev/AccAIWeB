@@ -91,6 +91,11 @@ public class PayrollRun
     public int Month { get; set; }
     public PayrollStatus Status { get; set; }
     public int? JournalEntryId { get; set; }
+    /// <summary>
+    /// The normative parameters used for this calculation (JSON): period, rule codes, versions, values and source ids.
+    /// Written at calculation time and never recomputed when a rule changes later.
+    /// </summary>
+    public string? RegulatoryBasis { get; set; }
     public List<Payslip> Payslips { get; set; } = new();
 }
 

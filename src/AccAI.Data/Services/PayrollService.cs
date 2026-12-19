@@ -237,10 +237,14 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
             ValidateSickLeaveEligibility(e, absences.Where(a => a.EmployeeId == e.Id).ToList(), start, end);
 
         // Normative data for the period: rates, minimum wage and minimum insurable income. Nothing falls back to another year.
+        // The values come from the versioned rule store (approved, active versions for this period), backed by the
+        // verified static tables; the versions used are stored with the run.
         var normative = new List<string>();
-        try { PayrollRates.For(end); } catch (RegulatoryDataMissingException ex) { normative.Add(ex.Message); }
+        var engine = new AccAI.Data.Regulatory.RegulatoryRuleEngine(db);
+        AccAI.Data.Regulatory.ResolvedPayrollRates? resolved = null;
+        try { resolved = await engine.PayrollRatesForAsync(end); } catch (RegulatoryDataMissingException ex) { normative.Add(ex.Message); }
         MinimumWage? wage = null;
-        try { wage = MinimumWage.For(start); } catch (RegulatoryDataMissingException ex) { normative.Add(ex.Message); }
+        try { wage = (await engine.MinimumWageForAsync(start)).Wage; } catch (RegulatoryDataMissingException ex) { normative.Add(ex.Message); }
         foreach (var e in employees)
         {
             if (wage is not null && e.BaseSalary < wage.Monthly)
@@ -266,6 +270,7 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
             run = new PayrollRun { CompanyId = companyId, Year = year, Month = month };
             db.Add(run);
         }
+        run.RegulatoryBasis = resolved!.ToBasisJson(year, month);
         db.RemoveRange(run.Payslips);
         run.Payslips.Clear();
 
@@ -275,7 +280,7 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
             var employeeAbsences = absences.Where(a => a.EmployeeId == e.Id).ToList();
             var leaveBases = BuildPaidLeaveDailyBases(e, employeeAbsences, history, start, end);
             var sickBases = BuildSickLeaveDailyBases(e, employeeAbsences, bonus, year, month);
-            var slip = PayrollCalculator.Calculate(e, company, year, month, employeeAbsences, bonus, leaveBases, sickBases);
+            var slip = PayrollCalculator.Calculate(e, company, year, month, employeeAbsences, bonus, leaveBases, sickBases, resolved!.Rates);
             slip.Employee = e;
             run.Payslips.Add(slip);
         }
@@ -610,7 +615,9 @@ public class PayrollService(AccAIDbContext db, LedgerService ledger)
 
         var monthStart = new DateOnly(year, month, 1);
         var monthEnd = monthStart.AddMonths(1).AddDays(-1);
-        var rates = Normative(() => PayrollRates.For(monthStart));
+        PayrollRates rates;
+        try { rates = (await new AccAI.Data.Regulatory.RegulatoryRuleEngine(db).PayrollRatesForAsync(monthEnd)).Rates; }
+        catch (RegulatoryDataMissingException ex) { throw new ValidationFailedException(new[] { ex.Message }); }
         var unpaidByEmployee = new Dictionary<int, (int Counted, int NotCounted)>();
         foreach (var p in run.Payslips)
             unpaidByEmployee[p.EmployeeId] = await UnpaidLeaveDaysForMonthAsync(p.EmployeeId, year, month);
