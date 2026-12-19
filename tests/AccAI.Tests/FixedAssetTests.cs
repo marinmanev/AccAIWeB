@@ -26,6 +26,56 @@ public class FixedAssetTests
     }
 
     [Fact]
+    public void ElectricCategoryVCarAcquiredFrom2026CanUseUpTo50Percent()
+    {
+        var car = Laptop(1, 1);
+        car.TaxCategory = TaxCategory.V;
+        car.IsElectricVehicle = true;
+        car.AcquisitionDate = new DateOnly(2026, 1, 1);
+        car.Cost = 24000m;
+
+        Assert.Equal(50m, DepreciationCalculator.MaxTaxRate(car));
+        Assert.Equal(50m, DepreciationCalculator.TaxRate(car));
+        Assert.Equal(1000m, DepreciationCalculator.Plan(car)[0].Tax);
+    }
+
+    [Fact]
+    public void ElectricCarAcquiredBefore2026RemainsAt25PercentCeiling()
+    {
+        var car = Laptop(1, 1);
+        car.TaxCategory = TaxCategory.V;
+        car.IsElectricVehicle = true;
+        car.AcquisitionDate = new DateOnly(2025, 12, 31);
+
+        Assert.Equal(25m, DepreciationCalculator.MaxTaxRate(car));
+        Assert.Equal(25m, DepreciationCalculator.TaxRate(car));
+    }
+
+    [Fact]
+    public void NonElectricCategoryVCarRemainsAt25PercentCeiling()
+    {
+        var car = Laptop(1, 1);
+        car.TaxCategory = TaxCategory.V;
+        car.IsElectricVehicle = false;
+        car.AcquisitionDate = new DateOnly(2026, 1, 1);
+
+        Assert.Equal(25m, DepreciationCalculator.MaxTaxRate(car));
+        Assert.Equal(25m, DepreciationCalculator.TaxRate(car));
+    }
+
+    [Fact]
+    public void ElectricCarRateOverrideCannotExceed50Percent()
+    {
+        var car = Laptop(1, 1);
+        car.TaxCategory = TaxCategory.V;
+        car.IsElectricVehicle = true;
+        car.AcquisitionDate = new DateOnly(2026, 1, 1);
+        car.TaxRateOverride = 75m;
+
+        Assert.Equal(50m, DepreciationCalculator.TaxRate(car));
+    }
+
+    [Fact]
     public void RoundingResidueLandsInTheLastMonth()
     {
         var a = Laptop(1, 1);
@@ -37,6 +87,34 @@ public class FixedAssetTests
         Assert.Equal(1000m, plan.Sum(l => l.Tax));
         Assert.Equal(36, plan.Count(l => l.Accounting > 0));
         Assert.Equal(27.70m, plan.Where(l => l.Accounting > 0).Last().Accounting);
+    }
+
+    [Fact]
+    public async Task ElectricVehicleFlagIsOnlyAllowedForCategoryV()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new FixedAssetService(t.Db, t.Ledger);
+        var asset = Laptop(t.Company.Id, (await t.Acc("204")).Id);
+        asset.IsElectricVehicle = true;
+        asset.TaxCategory = TaxCategory.IV;
+
+        var error = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.SaveAsync(asset));
+        Assert.Contains(error.Errors, x => x.Contains("само за актив от данъчна категория V"));
+    }
+
+    [Fact]
+    public async Task TaxRateOverrideAboveLegalMaximumIsRejected()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var svc = new FixedAssetService(t.Db, t.Ledger);
+        var asset = Laptop(t.Company.Id, (await t.Acc("204")).Id);
+        asset.TaxCategory = TaxCategory.V;
+        asset.IsElectricVehicle = true;
+        asset.AcquisitionDate = new DateOnly(2026, 1, 1);
+        asset.TaxRateOverride = 51m;
+
+        var error = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.SaveAsync(asset));
+        Assert.Contains(error.Errors, x => x.Contains("законовия максимум 50%"));
     }
 
     [Fact]

@@ -15,6 +15,18 @@ public enum PaymentMethod { BankTransfer, Cash, Card, Offset }
 public enum DocumentStatus { Draft, Posted, Cancelled }
 
 /// <summary>
+/// Optional manual classification for the annual turnover under ЗДДС art. 168в.
+/// Automatic uses the safe default from VatTreatment; ambiguous cases require review.
+/// </summary>
+public enum VatTurnoverOverride
+{
+    Automatic = 0,
+    Include = 1,
+    Exclude = 2,
+    RequiresReview = 3,
+}
+
+/// <summary>
 /// How a document is treated for VAT. It decides the column of the VAT ledgers (дневници по ЗДДС)
 /// and, for reverse charge purchases, that AccAI self-assesses the VAT.
 /// </summary>
@@ -79,6 +91,10 @@ public class Document
     /// <summary>Warehouse for lines with stocked items. Null uses the company's first warehouse.</summary>
     public int? WarehouseId { get; set; }
     public VatTreatment VatTreatment { get; set; } = VatTreatment.Standard;
+    /// <summary>Manual annual VAT-turnover treatment under art. 168в. Automatic is the default.</summary>
+    public VatTurnoverOverride VatTurnoverOverride { get; set; } = VatTurnoverOverride.Automatic;
+    /// <summary>Required explanation when the accountant manually includes or excludes a document.</summary>
+    public string? VatTurnoverNote { get; set; }
     /// <summary>Date the document was cancelled. A later VAT period gets an opposite-sign ledger row.</summary>
     public DateOnly? CancelledOn { get; set; }
 
@@ -97,6 +113,16 @@ public class Document
         VatTreatment is VatTreatment.IntraEuAcquisition or VatTreatment.ReverseCharge;
 }
 
+/// <summary>Legal categories eligible for the reduced 9% VAT rate under ЗДДС art. 66a.</summary>
+public enum ReducedVatCategory
+{
+    None = 0,
+    Accommodation = 1,
+    BooksAndPeriodicals = 2,
+    BabyFood = 3,
+    BabyDiapersAndHygiene = 4,
+}
+
 public class DocumentLine
 {
     public int Id { get; set; }
@@ -111,6 +137,8 @@ public class DocumentLine
     public decimal DiscountPercent { get; set; }
     /// <summary>VAT rate in percent: 20, 9 or 0.</summary>
     public decimal VatRate { get; set; } = 20;
+    /// <summary>Required legal category when the line uses the reduced 9% rate.</summary>
+    public ReducedVatCategory ReducedVatCategory { get; set; } = ReducedVatCategory.None;
     /// <summary>Revenue account for sales (e.g. 702, 703) or expense/asset account for purchases (e.g. 302, 602).</summary>
     public int AccountId { get; set; }
     public Account? Account { get; set; }

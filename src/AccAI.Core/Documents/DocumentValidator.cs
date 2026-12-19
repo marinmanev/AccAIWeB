@@ -12,8 +12,30 @@ public static class DocumentValidator
 
         if (doc.ContactId == 0) errors.Add("Изберете контрагент.");
         if (doc.Lines.Count == 0) errors.Add("Документът няма редове.");
-        if (doc.Direction == DocumentDirection.Sale && doc.IssueDate > doc.TaxEventDate.AddDays(5))
-            errors.Add("Фактурата трябва да се издаде до 5 дни от данъчното събитие (чл. 113, ал. 4 ЗДДС).");
+        if (!Enum.IsDefined(typeof(VatTurnoverOverride), doc.VatTurnoverOverride))
+            errors.Add("Изберете валидна класификация на оборота по чл. 168в ЗДДС.");
+        if (doc.Direction == DocumentDirection.Sale &&
+            doc.VatTurnoverOverride is VatTurnoverOverride.Include or VatTurnoverOverride.Exclude &&
+            string.IsNullOrWhiteSpace(doc.VatTurnoverNote))
+            errors.Add("При ръчно включване или изключване на документ от оборота по чл. 168в посочете основание.");
+        if (doc.Direction == DocumentDirection.Purchase && doc.VatTurnoverOverride != VatTurnoverOverride.Automatic)
+            errors.Add("Класификацията на оборота по чл. 168в се използва само за продажбени документи.");
+        if (doc.Direction == DocumentDirection.Sale)
+        {
+            if (doc.VatTreatment == VatTreatment.IntraEuSupply)
+            {
+                // ЗДДС art. 113(5): for intra-Community supplies, including advance payments,
+                // the invoice deadline is the 15th of the month after the tax event month.
+                var intraEuDeadline = new DateOnly(doc.TaxEventDate.Year, doc.TaxEventDate.Month, 1)
+                    .AddMonths(1).AddDays(14);
+                if (doc.IssueDate > intraEuDeadline)
+                    errors.Add($"При вътреобщностна доставка фактурата се издава най-късно до 15-о число на следващия месец ({intraEuDeadline:dd.MM.yyyy}) по чл. 113, ал. 5 ЗДДС.");
+            }
+            else if (doc.IssueDate > doc.TaxEventDate.AddDays(5))
+            {
+                errors.Add("Фактурата трябва да се издаде до 5 дни от данъчното събитие (чл. 113, ал. 4 ЗДДС).");
+            }
+        }
 
         if (doc.Type is DocumentType.CreditNote or DocumentType.DebitNote && doc.RelatedDocumentId is null)
             errors.Add("Известието трябва да е към фактура.");
@@ -32,6 +54,11 @@ public static class DocumentValidator
             if (line.UnitPrice < 0) errors.Add($"Ред {n}: цената не може да е отрицателна.");
             if (line.DiscountPercent is < 0 or > 100) errors.Add($"Ред {n}: отстъпката е между 0 и 100%.");
             if (!AllowedVatRates.Contains(line.VatRate)) errors.Add($"Ред {n}: ставка ДДС {line.VatRate}% не е позволена.");
+            if (line.VatRate == 9m && (line.ReducedVatCategory == ReducedVatCategory.None ||
+                                      !Enum.IsDefined(typeof(ReducedVatCategory), line.ReducedVatCategory)))
+                errors.Add($"Ред {n}: ставката 9% изисква основание по чл. 66а ЗДДС (настаняване, книги/периодика или стоки от приложение № 4).");
+            if (line.VatRate != 9m && line.ReducedVatCategory != ReducedVatCategory.None)
+                errors.Add($"Ред {n}: основание за намалена ставка може да се посочи само при 9% ДДС.");
             if (line.AccountId == 0) errors.Add($"Ред {n}: изберете сметка.");
         }
 

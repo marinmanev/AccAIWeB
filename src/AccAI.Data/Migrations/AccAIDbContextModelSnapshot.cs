@@ -32,6 +32,12 @@ namespace AccAI.Data.Migrations
                     b.Property<string>("Note")
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("SickLeaveReason")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal?>("SicknessInsuranceServiceMonthsAtStart")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateOnly>("To")
                         .HasColumnType("TEXT");
 
@@ -186,6 +192,24 @@ namespace AccAI.Data.Migrations
 
                     b.Property<string>("PostCode")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("SaftOwnershipCode")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SaftUltimateOwnerCountry")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SaftUltimateOwnerNameBg")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SaftUltimateOwnerNameForeignCyrillic")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SaftUltimateOwnerNameForeignLatin")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SaftUltimateOwnerUic")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("VatNumber")
@@ -370,12 +394,23 @@ namespace AccAI.Data.Migrations
                     b.Property<int>("VatTreatment")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("VatTurnoverNote")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("VatTurnoverOverride")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int?>("WarehouseId")
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
 
                     b.HasIndex("ContactId");
+
+                    b.HasIndex("CompanyId", "Number")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Documents_CompanyId_Number_Sales")
+                        .HasFilter("\"Direction\" = 0 AND \"Type\" <> 3 AND \"Number\" <> ''");
 
                     b.HasIndex("CompanyId", "TaxEventDate");
 
@@ -411,6 +446,9 @@ namespace AccAI.Data.Migrations
 
                     b.Property<decimal>("Quantity")
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("ReducedVatCategory")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("Unit")
                         .IsRequired()
@@ -484,6 +522,12 @@ namespace AccAI.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<decimal?>("MinimumInsurableIncomeOverride")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MinimumInsurableIncomeSource")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("NkpdCode")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -549,6 +593,24 @@ namespace AccAI.Data.Migrations
                     b.Property<DateOnly>("AcquisitionDate")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("AiHpcEvidenceReference")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("AiHpcNewAndUnused")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("AiHpcOtherRegimeNotApplied")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AiHpcPurpose")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("AiHpcRegime")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AiHpcTechnicalSpecification")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("AssetAccountId")
                         .HasColumnType("INTEGER");
 
@@ -573,6 +635,9 @@ namespace AccAI.Data.Migrations
 
                     b.Property<DateOnly>("InUseDate")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsElectricVehicle")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -868,6 +933,9 @@ namespace AccAI.Data.Migrations
                     b.Property<int>("Month")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("RegulatoryBasis")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("Status")
                         .HasColumnType("INTEGER");
 
@@ -993,6 +1061,66 @@ namespace AccAI.Data.Migrations
                     b.ToTable("Payslips");
                 });
 
+            modelBuilder.Entity("AccAI.Core.Entities.RetentionRecord", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly>("EarliestReviewDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LegalBasis")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("LegalHold")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LegalHoldReason")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly?>("LegalHoldUntil")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("PeriodYear")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("RetentionCategory")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly>("RetentionStartDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RetentionYears")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ReviewNote")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ReviewedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReviewedBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("SpecialPeriodsChecked")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "RetentionCategory", "PeriodYear")
+                        .IsUnique();
+
+                    b.ToTable("RetentionRecords");
+                });
+
             modelBuilder.Entity("AccAI.Core.Entities.StockMovement", b =>
                 {
                     b.Property<long>("Id")
@@ -1041,6 +1169,188 @@ namespace AccAI.Data.Migrations
                     b.HasIndex("CompanyId", "ItemId", "WarehouseId", "Date");
 
                     b.ToTable("StockMovements");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.TaxDifference", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Direction")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("EvidenceReference")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ExpectedReversalYear")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LegalBasis")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Nature")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("OriginYear")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "OriginYear");
+
+                    b.ToTable("TaxDifferences");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.TaxDifferenceReversal", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("EvidenceReference")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LegalBasis")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("TaxDifferenceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TaxDifferenceId");
+
+                    b.HasIndex("CompanyId", "Year");
+
+                    b.ToTable("TaxDifferenceReversals");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.TaxLossApplication", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("TaxLossCarryForwardId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TaxLossCarryForwardId");
+
+                    b.HasIndex("CompanyId", "Year", "TaxLossCarryForwardId")
+                        .IsUnique();
+
+                    b.ToTable("TaxLossApplications");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.TaxLossCarryForward", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("GeneratedBySystem")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("OriginYear")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "OriginYear")
+                        .IsUnique();
+
+                    b.ToTable("TaxLossCarryForwards");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.TaxResearchDevelopmentExpense", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ActivityKind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("CapitalizedAsIntangibleAsset")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EvidenceReference")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("HasPublicFinancialAid")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsContracted")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("MarketTermsConfirmed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("OtherRequirementsConfirmed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "Year");
+
+                    b.ToTable("TaxResearchDevelopmentExpenses");
                 });
 
             modelBuilder.Entity("AccAI.Core.Entities.User", b =>
@@ -1136,6 +1446,41 @@ namespace AccAI.Data.Migrations
                     b.ToTable("VatReturns");
                 });
 
+            modelBuilder.Entity("AccAI.Core.Entities.VatTurnoverAdjustment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Decision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EvidenceReference")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LegalBasis")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "Date");
+
+                    b.ToTable("VatTurnoverAdjustments");
+                });
+
             modelBuilder.Entity("AccAI.Core.Entities.Warehouse", b =>
                 {
                     b.Property<int>("Id")
@@ -1155,6 +1500,722 @@ namespace AccAI.Data.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Warehouses");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.GazetteIssue", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("DetectedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExternalId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsExtraordinary")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("MaterialCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ProcessedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly?>("PublishedOn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceUrl")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Year", "Number")
+                        .IsUnique();
+
+                    b.ToTable("GazetteIssues");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryAffectedModule", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Module")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ProposalId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("WhatToChange")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProposalId");
+
+                    b.ToTable("RegulatoryAffectedModules");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryAnalysis", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ActTitle")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ActType")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Analyzer")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Areas")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("DocumentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly?>("EffectiveDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EffectiveDateText")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("GazetteIssue")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("HasDeferredEntry")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("HasTransitionalProvisions")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("InjectionSuspected")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly?>("PromulgationDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReviewReasons")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DocumentId");
+
+                    b.ToTable("RegulatoryAnalyses");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryChangeProposal", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("AnalysisId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Area")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("BackwardCompatibilityChecked")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("BranchName")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("BuildPassed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("DecidedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DecidedBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DecisionNote")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("DiffReviewed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("DocumentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly?>("EffectiveDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IntegrationTestsPassed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ProposedRuleId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PullRequestUrl")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReviewReasons")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RuleCode")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly?>("ScheduledActivation")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Summary")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TechnicalProposal")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TestResults")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("UnitTestsPassed")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AnalysisId");
+
+                    b.HasIndex("DocumentId");
+
+                    b.HasIndex("ProposedRuleId");
+
+                    b.HasIndex("Status", "CreatedAt");
+
+                    b.ToTable("RegulatoryChangeProposals");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryDocument", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ActType")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Areas")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DownloadedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("DuplicateOfId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExternalId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExtractedText")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ExtractionMethod")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("GazetteIssueId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("OriginalFileName")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("PageCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("PreviousVersionId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("SourceKind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SourceUrl")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("SourceVerifiedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceVerifiedBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly?>("StatedPublishedOn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("StoragePath")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UploadNote")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UploadedBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DuplicateOfId");
+
+                    b.HasIndex("GazetteIssueId");
+
+                    b.HasIndex("PreviousVersionId");
+
+                    b.HasIndex("Sha256")
+                        .IsUnique();
+
+                    b.HasIndex("ExternalId", "Version");
+
+                    b.ToTable("RegulatoryDocuments");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryFinding", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AnalysisId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Article")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("Confidence")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly?>("EffectiveDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Excerpt")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("NewText")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OldText")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Page")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Paragraph")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Point")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RuleCode")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Section")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Unit")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal?>("Value")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Verification")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AnalysisId");
+
+                    b.ToTable("RegulatoryFindings");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryJournalEntry", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Details")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EntityId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EntityType")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Hash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PreviousHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("TimestampUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TimestampUtc");
+
+                    b.ToTable("RegulatoryJournal");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryMonitorRun", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("DocumentsDownloaded")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Duplicates")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("FinishedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("IssuesFound")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LastIssueSeen")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Log")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Retries")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("StartedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Trigger")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TriggeredBy")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StartedAt");
+
+                    b.ToTable("RegulatoryMonitorRuns");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryNotification", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("DocumentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly?>("EffectiveDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("EmailedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Essence")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("GazetteIssue")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LawName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Modules")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("NeedsApproval")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ProposalId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ReadAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReadBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReadAt", "CreatedAt");
+
+                    b.ToTable("RegulatoryNotifications");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryRule", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ActivatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly?>("ActivationDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ApprovalStatus")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ApprovedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ApprovedBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Category")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Confirmation")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("GazetteIssue")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LegalAct")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LegalArticle")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LegalParagraph")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("PreviousVersionId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ProposalId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly?>("PublishedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RuleCode")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RuleName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceUrl")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("StatusReason")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly>("ValidFrom")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly?>("ValidTo")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("Value")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RuleCode", "Version")
+                        .IsUnique();
+
+                    b.HasIndex("RuleCode", "ApprovalStatus", "ValidFrom");
+
+                    b.ToTable("RegulatoryRules");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatorySourceState", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ConsecutiveFailures")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("LastCheckedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LastError")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("LastFailureAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("LastSuccessAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("NextAttemptAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Key")
+                        .IsUnique();
+
+                    b.ToTable("RegulatorySourceStates");
                 });
 
             modelBuilder.Entity("AccAI.Core.Entities.Absence", b =>
@@ -1356,12 +2417,94 @@ namespace AccAI.Data.Migrations
                     b.Navigation("Warehouse");
                 });
 
+            modelBuilder.Entity("AccAI.Core.Entities.TaxDifferenceReversal", b =>
+                {
+                    b.HasOne("AccAI.Core.Entities.TaxDifference", null)
+                        .WithMany()
+                        .HasForeignKey("TaxDifferenceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.TaxLossApplication", b =>
+                {
+                    b.HasOne("AccAI.Core.Entities.TaxLossCarryForward", null)
+                        .WithMany()
+                        .HasForeignKey("TaxLossCarryForwardId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("AccAI.Core.Entities.User", b =>
                 {
                     b.HasOne("AccAI.Core.Entities.Office", null)
                         .WithMany()
                         .HasForeignKey("OfficeId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryAffectedModule", b =>
+                {
+                    b.HasOne("AccAI.Core.Regulatory.RegulatoryChangeProposal", null)
+                        .WithMany("AffectedModules")
+                        .HasForeignKey("ProposalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryAnalysis", b =>
+                {
+                    b.HasOne("AccAI.Core.Regulatory.RegulatoryDocument", null)
+                        .WithMany()
+                        .HasForeignKey("DocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryChangeProposal", b =>
+                {
+                    b.HasOne("AccAI.Core.Regulatory.RegulatoryAnalysis", null)
+                        .WithMany()
+                        .HasForeignKey("AnalysisId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AccAI.Core.Regulatory.RegulatoryDocument", null)
+                        .WithMany()
+                        .HasForeignKey("DocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AccAI.Core.Regulatory.RegulatoryRule", null)
+                        .WithMany()
+                        .HasForeignKey("ProposedRuleId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryDocument", b =>
+                {
+                    b.HasOne("AccAI.Core.Regulatory.RegulatoryDocument", null)
+                        .WithMany()
+                        .HasForeignKey("DuplicateOfId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AccAI.Core.Regulatory.GazetteIssue", null)
+                        .WithMany()
+                        .HasForeignKey("GazetteIssueId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AccAI.Core.Regulatory.RegulatoryDocument", null)
+                        .WithMany()
+                        .HasForeignKey("PreviousVersionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryFinding", b =>
+                {
+                    b.HasOne("AccAI.Core.Regulatory.RegulatoryAnalysis", null)
+                        .WithMany("Findings")
+                        .HasForeignKey("AnalysisId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("AccAI.Core.Entities.Company", b =>
@@ -1387,6 +2530,16 @@ namespace AccAI.Data.Migrations
             modelBuilder.Entity("AccAI.Core.Entities.PayrollRun", b =>
                 {
                     b.Navigation("Payslips");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryAnalysis", b =>
+                {
+                    b.Navigation("Findings");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Regulatory.RegulatoryChangeProposal", b =>
+                {
+                    b.Navigation("AffectedModules");
                 });
 #pragma warning restore 612, 618
         }

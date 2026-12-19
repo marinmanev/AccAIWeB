@@ -22,6 +22,69 @@
     }
 </div>
 
+@if (S.Company != null)
+{
+    <div class="card" style="max-width:1100px; margin-top:16px" data-testid="retention-register">
+        <h2 style="margin-top:0">Срокове за съхранение</h2>
+        <p class="muted small">
+            ЗСч, чл. 12: ведомости за заплати – 50 години, счетоводни регистри и финансови отчети – 10 години, от 1 януари на следващия отчетен период.
+            AccAI не изтрива нищо при изтичане на срока: записът минава в „Чака преглед“. Законово задържане (проверка, ревизия, съдебно производство) го запазва.
+            @AccAI.Data.Services.RetentionService.SpecialPeriodsReminder
+        </p>
+        <button disabled="@Busy" @onclick="SyncRetentionAsync">Обнови регистъра</button>
+        @if (_retention.Count > 0)
+        {
+            <div class="table-wrap">
+                <table class="grid">
+                    <thead><tr><th>Категория</th><th class="num">Година</th><th>Начало</th><th class="num">Години</th><th>Основание</th><th>Преглед от</th><th>Статус</th><th>Задържане</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var r in _retention)
+                        {
+                            <tr>
+                                <td>@(r.RetentionCategory == RetentionCategory.Payroll ? "Ведомости за заплати" : "Регистри и финансови отчети")</td>
+                                <td class="num">@r.PeriodYear</td>
+                                <td>@r.RetentionStartDate.ToString("dd.MM.yyyy")</td>
+                                <td class="num">@r.RetentionYears</td>
+                                <td>@r.LegalBasis</td>
+                                <td>@r.EarliestReviewDate.ToString("dd.MM.yyyy")</td>
+                                <td>@(r.Status switch { RetentionStatus.PendingRetentionReview => "Чака преглед", RetentionStatus.ReleasedAfterReview => $"Прегледан ({r.ReviewedBy})", _ => "Съхранява се" })</td>
+                                <td>@(r.LegalHold ? $"Да: {r.LegalHoldReason}{(r.LegalHoldUntil is { } u ? $" до {u:dd.MM.yyyy}" : "")}" : "—")</td>
+                                <td>
+                                    @if (S.IsAdmin)
+                                    {
+                                        @if (r.LegalHold) { <button disabled="@Busy" @onclick="() => ReleaseHoldAsync(r.Id)">Освободи задържането</button> }
+                                        else { <button disabled="@Busy" @onclick="() => _holdFor = r.Id">Задръж</button> }
+                                        @if (r.Status == RetentionStatus.PendingRetentionReview) { <button disabled="@Busy" @onclick="() => _reviewFor = r.Id">Преглед</button> }
+                                    }
+                                </td>
+                            </tr>
+                            @if (_holdFor == r.Id)
+                            {
+                                <tr><td colspan="9">
+                                    <label>Основание за задържане<input @bind="_holdReason" placeholder="напр. ревизия, заповед № …" /></label>
+                                    <label>Задръж до (по избор)<input type="date" @bind="_holdUntil" /></label>
+                                    <button class="primary" disabled="@Busy" @onclick="() => SetHoldAsync(r.Id)">Запиши задържането</button>
+                                    <button disabled="@Busy" @onclick="() => _holdFor = 0">Откажи</button>
+                                </td></tr>
+                            }
+                            @if (_reviewFor == r.Id)
+                            {
+                                <tr><td colspan="9">
+                                    <label class="check"><input type="checkbox" @bind="_reviewChecked" /> Проверени са специалните срокове по ДОПК, КСО и други актове и няма производства в ход</label>
+                                    <label>Резултат от прегледа<input @bind="_reviewNote" /></label>
+                                    <button class="primary" disabled="@Busy" @onclick="() => CompleteReviewAsync(r.Id)">Запиши прегледа</button>
+                                    <button disabled="@Busy" @onclick="() => _reviewFor = 0">Откажи</button>
+                                    <p class="muted small">Прегледът само отбелязва записа. AccAI не унищожава документи.</p>
+                                </td></tr>
+                            }
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+}
+
 @if (S.IsAdmin)
 {
     <div class="card" style="max-width:760px; margin-top:16px">
@@ -50,9 +113,22 @@
     {
         <div class="card" style="max-width:760px; margin-top:16px">
             <h2 style="margin-top:0">Изтриване на фирма</h2>
-            <p>Изтрива <b>@S.Company.Name</b> и всичките ѝ данни от сървъра. Преди това файлът .accai се изтегля автоматично като резервно копие.</p>
-            <label>За потвърждение напишете ЕИК на фирмата<input @bind="_confirmEik" @bind:event="oninput" /></label>
-            <button class="danger" disabled="@(Busy || _confirmEik.Trim() != S.Company.Eik)" @onclick="DeleteAsync">Изтегли копие и изтрий</button>
+            <p>Изтрива <b>@S.Company.Name</b> и всичките ѝ данни от сървъра. Възможно е само с проверено копие: подгответе и изтеглете файла .accai, качете го обратно, за да потвърдите, че е запазен, и тогава изтрийте.</p>
+            <button disabled="@Busy" @onclick="PrepareDeleteArchiveAsync">1. Подготви и изтегли копие</button>
+            @if (_deleteReport != null)
+            {
+                <ArchiveReportView Sha256="@_deleteReport.Sha256" Bytes="@_deleteReport.Bytes" Companies="@(new[] { _deleteReport })" />
+                <label class="button">2. Качи запазеното копие
+                    <InputFile accept=".accai" OnChange="UploadDeleteArchiveAsync" style="display:none" />
+                </label>
+            }
+            @if (_deleteUploaded != null)
+            {
+                <p class="notice">Каченият файл е същото копие (SHA-256 съвпада).</p>
+                <label class="check"><input type="checkbox" @bind="_deleteStored" /> Потвърждавам, че копието е съхранено и ще бъде пазено поне до посочените срокове.</label>
+                <label>За потвърждение напишете ЕИК на фирмата<input @bind="_confirmEik" @bind:event="oninput" /></label>
+                <button class="danger" disabled="@(Busy || !_deleteStored || _confirmEik.Trim() != S.Company.Eik)" @onclick="DeleteAsync">3. Изтрий фирмата</button>
+            }
         </div>
     }
 }
@@ -99,32 +175,117 @@
 
     private const long MaxUpload = 200L * 1024 * 1024;
 
+    private List<RetentionRecord> _retention = [];
+    private int _holdFor, _reviewFor;
+    private string _holdReason = "", _reviewNote = "";
+    private DateOnly? _holdUntil;
+    private bool _reviewChecked;
+    private static DateOnly Today => DateOnly.FromDateTime(DateTime.Today);
+
+    private async Task SyncRetentionAsync()
+    {
+        var id = S.Company!.Id;
+        await TryAsync(async () => { _retention = await S.Run(s => new RetentionService(s.Db).SyncAsync(id, Today)); });
+    }
+
+    private async Task SetHoldAsync(int recordId)
+    {
+        var id = S.Company!.Id;
+        var (reason, until) = (_holdReason, _holdUntil);
+        if (await TryAsync(async () => { S.RequireAdmin(); await S.Run(s => new RetentionService(s.Db).SetLegalHoldAsync(id, recordId, reason, until, Today)); }, "Задържането е записано."))
+        {
+            _holdFor = 0; _holdReason = ""; _holdUntil = null;
+            await SyncRetentionAsync();
+        }
+    }
+
+    private async Task ReleaseHoldAsync(int recordId)
+    {
+        var id = S.Company!.Id;
+        if (await TryAsync(async () => { S.RequireAdmin(); await S.Run(s => new RetentionService(s.Db).ReleaseLegalHoldAsync(id, recordId, Today)); }, "Задържането е освободено."))
+            await SyncRetentionAsync();
+    }
+
+    private async Task CompleteReviewAsync(int recordId)
+    {
+        var id = S.Company!.Id;
+        var (ok, note) = (_reviewChecked, _reviewNote);
+        if (await TryAsync(async () => { S.RequireAdmin(); await S.Run(s => new RetentionService(s.Db).CompleteReviewAsync(id, recordId, ok, note, Today)); }, "Прегледът е записан. Нищо не е изтрито."))
+        {
+            _reviewFor = 0; _reviewChecked = false; _reviewNote = "";
+            await SyncRetentionAsync();
+        }
+    }
+
+    private AccAI.Data.Backup.CompanyFileReport? _deleteReport;
+    private byte[]? _deleteUploaded;
+    private bool _deleteStored;
+
     private async Task ImportAsync()
     {
         var upload = _upload!;
-        if (upload.Existing != null && !await ConfirmAsync($"Фирмата „{upload.Existing.Name}“ ще бъде заменена. Продължаване?")) return;
+        if (upload.Existing != null && !await ConfirmAsync($"Фирмата „{upload.Existing.Name}“ ще бъде заменена. Преди това се изтегля проверено копие на текущите ѝ данни. Продължаване?")) return;
         if (await TryAsync(async () =>
             {
                 S.RequireAdmin();
-                var id = await S.Run(s => AccAI.Data.Backup.CompanyTransfer.ImportAsync(s.Db, upload.File, upload.Existing?.Id));
+                byte[]? current = null;
+                if (upload.Existing is { } existing)
+                {
+                    // A verified copy of the company being replaced is downloaded first and checked again in the import transaction.
+                    (current, _) = await S.Run(s => AccAI.Data.Backup.CompanyTransfer.ExportVerifiedAsync(s.Db, existing.Id));
+                    await DownloadAsync(FileName(existing), current);
+                }
+                var id = await S.Run(s => AccAI.Data.Backup.CompanyTransfer.ImportAsync(s.Db, upload.File, upload.Existing?.Id, current));
                 _upload = null;
                 await S.ReloadCompaniesAsync(id);
             }, $"Фирмата „{upload.Info.Name}“ е качена и отворена."))
             StateHasChanged();
     }
 
+    private async Task PrepareDeleteArchiveAsync()
+    {
+        var company = S.Company!;
+        await TryAsync(async () =>
+        {
+            S.RequireAdmin();
+            _deleteReport = null;
+            _deleteUploaded = null;
+            _deleteStored = false;
+            var (bytes, report) = await S.Run(s => AccAI.Data.Backup.CompanyTransfer.ExportVerifiedAsync(s.Db, company.Id));
+            _deleteReport = report;
+            await DownloadAsync(FileName(company), bytes);
+        });
+    }
+
+    private async Task UploadDeleteArchiveAsync(InputFileChangeEventArgs e) => await TryAsync(async () =>
+    {
+        S.RequireAdmin();
+        _deleteUploaded = null;
+        if (e.File.Size > MaxUpload) throw new ValidationFailedException([$"Файлът е по-голям от {MaxUpload / 1024 / 1024} MB."]);
+        using var ms = new MemoryStream();
+        await e.File.OpenReadStream(MaxUpload).CopyToAsync(ms);
+        var bytes = ms.ToArray();
+        if (_deleteReport == null || AccAI.Data.Backup.CompanyTransfer.Sha256(bytes) != _deleteReport.Sha256)
+            throw new ValidationFailedException(["Каченият файл не е подготвеното копие. Качете изтегления файл .accai без промени."]);
+        _deleteUploaded = bytes;
+    });
+
     private async Task DeleteAsync()
     {
         var company = S.Company!;
+        var archive = _deleteUploaded;
+        if (archive == null || !_deleteStored) return;
         if (!await ConfirmAsync($"Фирмата „{company.Name}“ ще бъде изтрита окончателно. Продължаване?")) return;
         await TryAsync(async () =>
         {
             S.RequireAdmin();
-            var bytes = await S.Run(s => AccAI.Data.Backup.CompanyTransfer.ExportAsync(s.Db, company.Id));
-            await DownloadAsync(FileName(company), bytes);
-            await S.Run(s => AccAI.Data.Backup.CompanyTransfer.DeleteAsync(s.Db, company.Id));
+            // Checked again against the data as it is now; refused if anything changed since the copy.
+            await S.Run(s => AccAI.Data.Backup.CompanyTransfer.DeleteVerifiedAsync(s.Db, company.Id, archive));
             _confirmEik = "";
+            _deleteReport = null;
+            _deleteUploaded = null;
+            _deleteStored = false;
             await S.ReloadCompaniesAsync();
-        }, $"Фирмата „{company.Name}“ е изтрита. Копието е изтеглено.");
+        }, $"Фирмата „{company.Name}“ е изтрита. Проверено копие е при вас; действието е записано в дневника на офиса.");
     }
 }

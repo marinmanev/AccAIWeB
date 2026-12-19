@@ -50,6 +50,10 @@ public class CompanyService(AccAIDbContext db)
             errors.Add("Пощенският код е 4 цифри.");
         if (!string.IsNullOrWhiteSpace(changes.Iban) && !BulgarianIds.IsValidIban(changes.Iban)) errors.Add("Невалиден IBAN.");
         if (changes.AccidentRate is < 0.4m or > 1.1m) errors.Add("Вноската за ТЗПБ е между 0,4% и 1,1%.");
+        if (changes.SaftOwnershipCode is { } code && code is < 1 or > 5) errors.Add("Кодът за принадлежност към група в SAF-T е от 1 до 5.");
+        if (!string.IsNullOrWhiteSpace(changes.SaftUltimateOwnerCountry) &&
+            !(changes.SaftUltimateOwnerCountry.Trim().Length == 2 && changes.SaftUltimateOwnerCountry.Trim().All(char.IsAsciiLetterUpper)))
+            errors.Add("Държавата на крайното предприятие майка е двубуквен код по ISO (напр. BG, DE).");
         if (errors.Count > 0) throw new ValidationFailedException(errors);
 
         company.Name = changes.Name.Trim();
@@ -66,6 +70,13 @@ public class CompanyService(AccAIDbContext db)
         company.VatSubmitterEgn = changes.VatSubmitterEgn.Trim();
         company.VatSubmitterName = changes.VatSubmitterName.Trim();
         company.VatSubmitterIsManager = changes.VatSubmitterIsManager;
+        static string? T(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
+        company.SaftOwnershipCode = changes.SaftOwnershipCode;
+        company.SaftUltimateOwnerNameBg = T(changes.SaftUltimateOwnerNameBg);
+        company.SaftUltimateOwnerUic = T(changes.SaftUltimateOwnerUic);
+        company.SaftUltimateOwnerNameForeignCyrillic = T(changes.SaftUltimateOwnerNameForeignCyrillic);
+        company.SaftUltimateOwnerNameForeignLatin = T(changes.SaftUltimateOwnerNameForeignLatin);
+        company.SaftUltimateOwnerCountry = T(changes.SaftUltimateOwnerCountry)?.ToUpperInvariant();
         await db.SaveChangesAsync();
         return company;
     }

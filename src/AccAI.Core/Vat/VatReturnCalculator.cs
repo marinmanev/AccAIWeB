@@ -55,6 +55,9 @@ public static class VatReturnCalculator
     public static VatReturnFigures Calculate(IReadOnlyCollection<SalesLedgerRow> sales, IReadOnlyCollection<PurchaseLedgerRow> purchases,
         decimal coefficient = 0, decimal carriedCredit = 0)
     {
+        if (coefficient is < 0m or > 1m)
+            throw new ArgumentOutOfRangeException(nameof(coefficient), coefficient, "Коефициентът за частичен данъчен кредит трябва да е между 0 и 1.");
+
         var f = new VatReturnFigures
         {
             SalesCount = sales.Count,
@@ -80,7 +83,8 @@ public static class VatReturnCalculator
             F43 = purchases.Sum(r => r.AnnualAdjustment),
             Coefficient = coefficient,
         };
-        f.F01 = f.F11 + f.F12 + f.F13 + f.F14 + f.F15 + f.F16 + f.F17 + f.F18 + f.F19;
+        // 01-01 is controlled against 02-10 of the sales ledger; use its statutory column formula.
+        f.F01 = sales.Sum(r => r.TotalBase);
         f.F20 = f.F21 + f.F22 + f.F23 + f.F24;
         f.F40 = f.F41 + DocumentCalculator.Round(f.F42 * coefficient) + f.F43;
         f.F50 = Math.Max(f.F20 - f.F40, 0);

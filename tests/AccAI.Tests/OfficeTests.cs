@@ -155,4 +155,98 @@ public class OfficeTests
         Assert.Equal("Клиент на Б", (await check.Contacts.SingleAsync(c => c.Id == contactB.Id)).Name);
         Assert.False(await check.JournalEntries.AnyAsync(e => e.Description == "Подхвърлена сметка"));
     }
+
+    [Fact]
+    public async Task Office_cannot_forge_or_reassign_audit_entries_for_another_office()
+    {
+        var (t, a, b) = await TwoOfficesAsync();
+        await using var _t = t;
+
+        await using var dbA = t.NewContext(new OfficeUser("ana@example.com", a.Id));
+        var companyA = await AddCompanyAsync(dbA, "Алфа ООД", "121684727");
+
+        await using var dbB = t.NewContext(new OfficeUser("boris@example.com", b.Id));
+        var companyB = await AddCompanyAsync(dbB, "Бета ЕООД", "831641791");
+
+        var foreignAudit = new AuditEntry
+        {
+            TimestampUtc = DateTime.UtcNow,
+            OfficeId = b.Id,
+            CompanyId = companyB.Id,
+            UserName = "boris@example.com",
+            EntityType = nameof(Company),
+            EntityId = companyB.Id.ToString(),
+            Action = "Added",
+            Changes = "{}",
+        };
+        t.Db.AuditLog.Add(foreignAudit);
+        await t.Db.SaveChangesAsync();
+
+        await using var addForeign = t.NewContext(new OfficeUser("ana@example.com", a.Id));
+        addForeign.AuditLog.Add(new AuditEntry
+        {
+            TimestampUtc = DateTime.UtcNow,
+            OfficeId = b.Id,
+            CompanyId = companyB.Id,
+            UserName = "ana@example.com",
+            EntityType = nameof(Company),
+            EntityId = companyB.Id.ToString(),
+            Action = "Added",
+            Changes = "{}",
+        });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => addForeign.SaveChangesAsync());
+
+        await using var updateForeign = t.NewContext(new OfficeUser("ana@example.com", a.Id));
+        updateForeign.AuditLog.Update(new AuditEntry
+        {
+            Id = foreignAudit.Id,
+            TimestampUtc = DateTime.UtcNow,
+            OfficeId = a.Id,
+            CompanyId = companyA.Id,
+            UserName = "ana@example.com",
+            EntityType = nameof(Company),
+            EntityId = companyA.Id.ToString(),
+            Action = "Modified",
+            Changes = "{}",
+        });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => updateForeign.SaveChangesAsync());
+
+        await using var foreignCompany = t.NewContext(new OfficeUser("ana@example.com", a.Id));
+        foreignCompany.AuditLog.Add(new AuditEntry
+        {
+            TimestampUtc = DateTime.UtcNow,
+            OfficeId = a.Id,
+            CompanyId = companyB.Id,
+            UserName = "ana@example.com",
+            EntityType = nameof(Company),
+            EntityId = companyB.Id.ToString(),
+            Action = "Added",
+            Changes = "{}",
+        });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => foreignCompany.SaveChangesAsync());
+
+        await using var ownAuditDb = t.NewContext(new OfficeUser("ana@example.com", a.Id));
+        var ownAudit = new AuditEntry
+        {
+            TimestampUtc = DateTime.UtcNow,
+            CompanyId = companyA.Id,
+            UserName = "ana@example.com",
+            EntityType = nameof(Company),
+            EntityId = companyA.Id.ToString(),
+            Action = "Added",
+            Changes = "{}",
+        };
+        ownAuditDb.AuditLog.Add(ownAudit);
+        await ownAuditDb.SaveChangesAsync();
+        Assert.Equal(a.Id, ownAudit.OfficeId);
+
+        await using var check = t.NewContext();
+        Assert.Equal("boris@example.com", (await check.AuditLog.SingleAsync(x => x.Id == foreignAudit.Id)).UserName);
+        Assert.Equal(b.Id, (await check.AuditLog.SingleAsync(x => x.Id == foreignAudit.Id)).OfficeId);
+
+        await using var scopedReadA = t.NewContext(new OfficeUser("ana@example.com", a.Id));
+        Assert.False(await scopedReadA.AuditLog.AnyAsync(x => x.Id == foreignAudit.Id));
+        Assert.True(await scopedReadA.AuditLog.AnyAsync(x => x.Id == ownAudit.Id));
+    }
+
 }

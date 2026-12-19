@@ -19,6 +19,18 @@ public enum TaxCategory
     VII,
 }
 
+/// <summary>Purpose that can qualify an asset for the 2027–2029 special tax depreciation (§ 49 ПЗР на ЗИДЗКПО, ДВ бр. 110/2026).</summary>
+public enum AiHpcPurpose
+{
+    None = 0,
+    /// <summary>Asset used for an AI system within Art. 3(1) of Regulation (EU) 2024/1689.</summary>
+    ArtificialIntelligenceSystem = 1,
+    /// <summary>High-performance computing equipment.</summary>
+    HighPerformanceComputing = 2,
+    /// <summary>Server infrastructure.</summary>
+    ServerInfrastructure = 3,
+}
+
 public class FixedAsset
 {
     public int Id { get; set; }
@@ -40,6 +52,25 @@ public class FixedAsset
     public decimal SalvageValue { get; set; }
     public int UsefulLifeMonths { get; set; }
     public TaxCategory TaxCategory { get; set; } = TaxCategory.VII;
+    /// <summary>
+    /// True for a fully electric passenger car in category V. The 50% ceiling applies only
+    /// when the car was acquired on or after 1 January 2026 (ЗКПО art. 55(8), §16).
+    /// </summary>
+    public bool IsElectricVehicle { get; set; }
+    /// <summary>
+    /// The accountant claims the special 2027–2029 regime (§ 49, ДВ бр. 110/2026): up to twice the category rate, at most 100%.
+    /// Never set automatically; it applies only when every condition below is documented.
+    /// </summary>
+    public bool AiHpcRegime { get; set; }
+    public AiHpcPurpose AiHpcPurpose { get; set; }
+    /// <summary>Confirmed: the asset is new, unused and factory-fresh.</summary>
+    public bool AiHpcNewAndUnused { get; set; }
+    /// <summary>Confirmed: neither чл. 55, ал. 3 nor ал. 7 ЗКПО is applied to the asset.</summary>
+    public bool AiHpcOtherRegimeNotApplied { get; set; }
+    /// <summary>Technical characteristics that make the asset AI / HPC / server equipment (e.g. accelerators, FLOPS, rack servers).</summary>
+    public string? AiHpcTechnicalSpecification { get; set; }
+    /// <summary>Documents proving purpose and technical characteristics (specification, project, commissioning protocol).</summary>
+    public string? AiHpcEvidenceReference { get; set; }
     /// <summary>Only for category VI, or a lower rate than the maximum. Percent per year.</summary>
     public decimal? TaxRateOverride { get; set; }
     /// <summary>Accumulated depreciation brought in from earlier software when the asset is registered mid-life.</summary>

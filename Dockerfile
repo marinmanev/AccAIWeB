@@ -17,7 +17,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:8.0
 WORKDIR /app
 COPY --from=build /app .
 # Cookie keys and NAP's SAF-T schema live outside the image, on volumes.
-RUN mkdir -p /data/keys /data/nap && chown -R app:app /data
+RUN mkdir -p /data/keys /data/nap /data/regulatory && chown -R app:app /data
 USER app
 ENV ASPNETCORE_URLS=http://+:8080 \
     ASPNETCORE_ENVIRONMENT=Production \

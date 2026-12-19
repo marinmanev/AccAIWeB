@@ -13,6 +13,7 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.11" />
+    <PackageReference Include="PdfPig" Version="0.1.16" />
   </ItemGroup>
 
   <ItemGroup>
@@ -25,4 +26,8 @@
     <!-- The AI assistant's help about the program (AccAIKnowledgeBase). -->
     <EmbeddedResource Include="..\..\docs\assistant-knowledge\*.md" LogicalName="AccAI.Knowledge.%(Filename)%(Extension)" Link="Ai\Knowledge\docs\%(Filename)%(Extension)" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="AccAI.Tests" />
+  </ItemGroup>
+
 </Project>

@@ -12,7 +12,7 @@ namespace AccAI.Data.Backup;
 /// file the desktop program reads and writes. Works through the context it is given, so on the web the office
 /// walls apply to every read and write.
 /// </summary>
-public static class CompanyTransfer
+public static partial class CompanyTransfer
 {
     private static readonly MethodInfo LoadByMethod = typeof(CompanyTransfer).GetMethod(nameof(LoadBy), BindingFlags.NonPublic | BindingFlags.Static)!;
     private static readonly MethodInfo LoadAllMethod = typeof(CompanyTransfer).GetMethod(nameof(LoadAll), BindingFlags.NonPublic | BindingFlags.Static)!;
@@ -111,16 +111,25 @@ public static class CompanyTransfer
 
     /// <summary>
     /// Adds the company in an .accai file to the database with new ids and returns its id. With
-    /// <paramref name="replaceCompanyId"/> that company is deleted first, in the same transaction.
+    /// <paramref name="replaceCompanyId"/> that company is deleted first, in the same transaction, and only when
+    /// <paramref name="replacedCompanyArchive"/> is a complete archive of it as it is now.
     /// </summary>
-    public static async Task<int> ImportAsync(AccAIDbContext target, byte[] file, int? replaceCompanyId = null)
+    public static async Task<int> ImportAsync(AccAIDbContext target, byte[] file, int? replaceCompanyId = null, byte[]? replacedCompanyArchive = null)
     {
+        CompanyFileReport? replacedReport = null;
+        if (replaceCompanyId is not null)
+        {
+            if (replacedCompanyArchive is null || replacedCompanyArchive.Length == 0)
+                throw new ValidationFailedException(["Фирмата не е заменена: няма архив на текущите ѝ данни."]);
+            replacedReport = await InspectAsync(replacedCompanyArchive);
+        }
         var upload = Path.Combine(Path.GetTempPath(), $"accai-upload-{Guid.NewGuid():N}.accai");
         await File.WriteAllBytesAsync(upload, file);
         string? work = null;
         try
         {
             work = DataTransfer.PrepareCopy(upload);
+            DataTransfer.ValidateContents(work);
             DataTransfer.CompanyFileInfo info;
             using (var c = DataTransfer.Open(work, readOnly: true)) info = DataTransfer.SingleCompany(c);
 
@@ -130,7 +139,15 @@ public static class CompanyTransfer
             return await strategy.ExecuteAsync(async () =>
             {
                 await using var tx = await target.Database.BeginTransactionAsync();
-                if (replaceCompanyId is { } replaced) await DeleteAsync(target, replaced);
+                if (replaceCompanyId is { } replaced)
+                {
+                    var errors = await CompareAsync(target, replaced, replacedReport!);
+                    if (errors.Count > 0)
+                        throw new ValidationFailedException(new[] { "Фирмата не е заменена: архивът не съвпада с текущите ѝ данни." }.Concat(errors).ToList());
+                    var old = await target.Companies.AsNoTracking().SingleAsync(c => c.Id == replaced);
+                    await DeleteAsync(target, replaced);
+                    AddArchiveAudit(target, "Replaced", old, replacedReport!);
+                }
                 else if (await target.Companies.AnyAsync(c => c.Eik == info.Eik))
                     throw new ValidationFailedException([$"Фирма с ЕИК {info.Eik} вече съществува."]);
 
@@ -206,8 +223,11 @@ public static class CompanyTransfer
         }
     }
 
-    /// <summary>Deletes a company and all of its rows, children first, in one transaction.</summary>
-    public static async Task DeleteAsync(AccAIDbContext db, int companyId)
+    /// <summary>
+    /// Deletes a company and all of its rows, children first, in one transaction. Internal: callers outside the
+    /// data layer must use <see cref="DeleteVerifiedAsync"/>, which refuses to delete without a verified archive.
+    /// </summary>
+    internal static async Task DeleteAsync(AccAIDbContext db, int companyId)
     {
         if (db.Database.CurrentTransaction != null) { await DeleteRowsAsync(db, companyId); return; }
         await using var tx = await db.Database.BeginTransactionAsync();

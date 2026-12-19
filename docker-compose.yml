@@ -39,9 +39,13 @@ services:
       Legal__Email: ${LEGAL_EMAIL:-}
       Legal__Address: ${LEGAL_ADDRESS:-}
       Legal__Hosting: ${LEGAL_HOSTING:-}
+      # Regulatory Intelligence Center: e-mails of the responsible persons, separated by ; (set in .env on the server, not in git).
+      Regulatory__Administrators: ${REGULATORY_ADMINISTRATORS:-}
+      Regulatory__Monitor__StoragePath: /data/regulatory
     volumes:
       - keys:/data/keys
       - nap:/data/nap
+      - regulatory:/data/regulatory
     # Only the reverse proxy on this machine may reach the app (it trusts X-Forwarded-For from its caller).
     ports:
       - "127.0.0.1:8080:8080"
@@ -50,3 +54,4 @@ volumes:
   db:
   keys:
   nap:
+  regulatory:
