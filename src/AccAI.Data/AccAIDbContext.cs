@@ -58,6 +58,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     public DbSet<TaxResearchDevelopmentExpense> TaxResearchDevelopmentExpenses => Set<TaxResearchDevelopmentExpense>();
     public DbSet<TaxDifference> TaxDifferences => Set<TaxDifference>();
     public DbSet<TaxDifferenceReversal> TaxDifferenceReversals => Set<TaxDifferenceReversal>();
+    public DbSet<RetentionRecord> RetentionRecords => Set<RetentionRecord>();
 
     // Regulatory Intelligence Center: global (not per office), written only by the server's regulatory services.
     public DbSet<RegulatoryRule> RegulatoryRules => Set<RegulatoryRule>();
@@ -85,7 +86,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
         typeof(Payment), typeof(VatReturn), typeof(Employee), typeof(PayrollRun),
         typeof(TaxLossCarryForward), typeof(TaxLossApplication),
         typeof(TaxResearchDevelopmentExpense),
-        typeof(TaxDifference), typeof(TaxDifferenceReversal),
+        typeof(TaxDifference), typeof(TaxDifferenceReversal), typeof(RetentionRecord),
     ];
 
     /// <summary>All stored times are UTC. Values read back from SQLite (for example from an
@@ -188,6 +189,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
         b.Entity<TaxDifferenceReversal>().HasIndex(x => new { x.CompanyId, x.Year });
         b.Entity<TaxDifferenceReversal>().HasOne<TaxDifference>().WithMany()
             .HasForeignKey(x => x.TaxDifferenceId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<RetentionRecord>().HasIndex(r => new { r.CompanyId, r.RetentionCategory, r.PeriodYear }).IsUnique();
         b.Entity<Employee>().HasIndex(e => new { e.CompanyId, e.Egn });
         b.Entity<Employee>().Ignore(e => e.FullName);
         b.Entity<Absence>().HasIndex(a => new { a.EmployeeId, a.From });

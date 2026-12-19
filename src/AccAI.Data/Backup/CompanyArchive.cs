@@ -122,6 +122,8 @@ public static partial class CompanyTransfer
         await strategy.ExecuteAsync(async () =>
         {
             await using var tx = await db.Database.BeginTransactionAsync();
+            if (await db.RetentionRecords.AnyAsync(r => r.CompanyId == companyId && r.LegalHold))
+                throw new ValidationFailedException(["Фирмата не е изтрита: има законово задържане (проверка, ревизия или съдебно производство) в регистъра за съхранение."]);
             var errors = await CompareAsync(db, companyId, report);
             if (errors.Count > 0)
                 throw new ValidationFailedException(new[] { "Фирмата не е изтрита: архивът не съвпада с текущите данни." }.Concat(errors).ToList());

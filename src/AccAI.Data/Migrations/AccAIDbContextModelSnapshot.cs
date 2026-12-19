@@ -1061,6 +1061,66 @@ namespace AccAI.Data.Migrations
                     b.ToTable("Payslips");
                 });
 
+            modelBuilder.Entity("AccAI.Core.Entities.RetentionRecord", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly>("EarliestReviewDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LegalBasis")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("LegalHold")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LegalHoldReason")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly?>("LegalHoldUntil")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("PeriodYear")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("RetentionCategory")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly>("RetentionStartDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RetentionYears")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ReviewNote")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ReviewedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReviewedBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("SpecialPeriodsChecked")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "RetentionCategory", "PeriodYear")
+                        .IsUnique();
+
+                    b.ToTable("RetentionRecords");
+                });
+
             modelBuilder.Entity("AccAI.Core.Entities.StockMovement", b =>
                 {
                     b.Property<long>("Id")

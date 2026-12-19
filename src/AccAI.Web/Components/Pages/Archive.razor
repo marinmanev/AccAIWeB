@@ -22,6 +22,69 @@
     }
 </div>
 
+@if (S.Company != null)
+{
+    <div class="card" style="max-width:1100px; margin-top:16px" data-testid="retention-register">
+        <h2 style="margin-top:0">Срокове за съхранение</h2>
+        <p class="muted small">
+            ЗСч, чл. 12: ведомости за заплати – 50 години, счетоводни регистри и финансови отчети – 10 години, от 1 януари на следващия отчетен период.
+            AccAI не изтрива нищо при изтичане на срока: записът минава в „Чака преглед“. Законово задържане (проверка, ревизия, съдебно производство) го запазва.
+            @AccAI.Data.Services.RetentionService.SpecialPeriodsReminder
+        </p>
+        <button disabled="@Busy" @onclick="SyncRetentionAsync">Обнови регистъра</button>
+        @if (_retention.Count > 0)
+        {
+            <div class="table-wrap">
+                <table class="grid">
+                    <thead><tr><th>Категория</th><th class="num">Година</th><th>Начало</th><th class="num">Години</th><th>Основание</th><th>Преглед от</th><th>Статус</th><th>Задържане</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var r in _retention)
+                        {
+                            <tr>
+                                <td>@(r.RetentionCategory == RetentionCategory.Payroll ? "Ведомости за заплати" : "Регистри и финансови отчети")</td>
+                                <td class="num">@r.PeriodYear</td>
+                                <td>@r.RetentionStartDate.ToString("dd.MM.yyyy")</td>
+                                <td class="num">@r.RetentionYears</td>
+                                <td>@r.LegalBasis</td>
+                                <td>@r.EarliestReviewDate.ToString("dd.MM.yyyy")</td>
+                                <td>@(r.Status switch { RetentionStatus.PendingRetentionReview => "Чака преглед", RetentionStatus.ReleasedAfterReview => $"Прегледан ({r.ReviewedBy})", _ => "Съхранява се" })</td>
+                                <td>@(r.LegalHold ? $"Да: {r.LegalHoldReason}{(r.LegalHoldUntil is { } u ? $" до {u:dd.MM.yyyy}" : "")}" : "—")</td>
+                                <td>
+                                    @if (S.IsAdmin)
+                                    {
+                                        @if (r.LegalHold) { <button disabled="@Busy" @onclick="() => ReleaseHoldAsync(r.Id)">Освободи задържането</button> }
+                                        else { <button disabled="@Busy" @onclick="() => _holdFor = r.Id">Задръж</button> }
+                                        @if (r.Status == RetentionStatus.PendingRetentionReview) { <button disabled="@Busy" @onclick="() => _reviewFor = r.Id">Преглед</button> }
+                                    }
+                                </td>
+                            </tr>
+                            @if (_holdFor == r.Id)
+                            {
+                                <tr><td colspan="9">
+                                    <label>Основание за задържане<input @bind="_holdReason" placeholder="напр. ревизия, заповед № …" /></label>
+                                    <label>Задръж до (по избор)<input type="date" @bind="_holdUntil" /></label>
+                                    <button class="primary" disabled="@Busy" @onclick="() => SetHoldAsync(r.Id)">Запиши задържането</button>
+                                    <button disabled="@Busy" @onclick="() => _holdFor = 0">Откажи</button>
+                                </td></tr>
+                            }
+                            @if (_reviewFor == r.Id)
+                            {
+                                <tr><td colspan="9">
+                                    <label class="check"><input type="checkbox" @bind="_reviewChecked" /> Проверени са специалните срокове по ДОПК, КСО и други актове и няма производства в ход</label>
+                                    <label>Резултат от прегледа<input @bind="_reviewNote" /></label>
+                                    <button class="primary" disabled="@Busy" @onclick="() => CompleteReviewAsync(r.Id)">Запиши прегледа</button>
+                                    <button disabled="@Busy" @onclick="() => _reviewFor = 0">Откажи</button>
+                                    <p class="muted small">Прегледът само отбелязва записа. AccAI не унищожава документи.</p>
+                                </td></tr>
+                            }
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+}
+
 @if (S.IsAdmin)
 {
     <div class="card" style="max-width:760px; margin-top:16px">
@@ -111,6 +174,48 @@
     }
 
     private const long MaxUpload = 200L * 1024 * 1024;
+
+    private List<RetentionRecord> _retention = [];
+    private int _holdFor, _reviewFor;
+    private string _holdReason = "", _reviewNote = "";
+    private DateOnly? _holdUntil;
+    private bool _reviewChecked;
+    private static DateOnly Today => DateOnly.FromDateTime(DateTime.Today);
+
+    private async Task SyncRetentionAsync()
+    {
+        var id = S.Company!.Id;
+        await TryAsync(async () => { _retention = await S.Run(s => new RetentionService(s.Db).SyncAsync(id, Today)); });
+    }
+
+    private async Task SetHoldAsync(int recordId)
+    {
+        var id = S.Company!.Id;
+        var (reason, until) = (_holdReason, _holdUntil);
+        if (await TryAsync(async () => { S.RequireAdmin(); await S.Run(s => new RetentionService(s.Db).SetLegalHoldAsync(id, recordId, reason, until, Today)); }, "Задържането е записано."))
+        {
+            _holdFor = 0; _holdReason = ""; _holdUntil = null;
+            await SyncRetentionAsync();
+        }
+    }
+
+    private async Task ReleaseHoldAsync(int recordId)
+    {
+        var id = S.Company!.Id;
+        if (await TryAsync(async () => { S.RequireAdmin(); await S.Run(s => new RetentionService(s.Db).ReleaseLegalHoldAsync(id, recordId, Today)); }, "Задържането е освободено."))
+            await SyncRetentionAsync();
+    }
+
+    private async Task CompleteReviewAsync(int recordId)
+    {
+        var id = S.Company!.Id;
+        var (ok, note) = (_reviewChecked, _reviewNote);
+        if (await TryAsync(async () => { S.RequireAdmin(); await S.Run(s => new RetentionService(s.Db).CompleteReviewAsync(id, recordId, ok, note, Today)); }, "Прегледът е записан. Нищо не е изтрито."))
+        {
+            _reviewFor = 0; _reviewChecked = false; _reviewNote = "";
+            await SyncRetentionAsync();
+        }
+    }
 
     private AccAI.Data.Backup.CompanyFileReport? _deleteReport;
     private byte[]? _deleteUploaded;

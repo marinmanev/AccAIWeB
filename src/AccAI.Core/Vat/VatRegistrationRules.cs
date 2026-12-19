@@ -10,6 +10,8 @@ public enum Article97gState
     Overdue,
 }
 
+public sealed record EuSmeSchemeCheck(bool UnionLimitMet, IReadOnlyList<string> Reasons, IReadOnlyList<string> NotChecked);
+
 public sealed record Article97gCheck(Article97gState State, DateOnly ChargeableEventDate, DateOnly ApplicationDeadline, string Message);
 
 /// <summary>
@@ -27,9 +29,9 @@ public static class VatRegistrationRules
         "Национален праг за задължителна регистрация",
         51130m,
         "чл. 96, ал. 1 и ал. 6, т. 1; чл. 103, т. 1; чл. 168в ЗДДС",
-        "ЗИД на ЗДДС, ДВ бр. 115 от 30.12.2025 г. (в сила от 01.01.2026 г.); сверено по kik-info.com и trudipravo.bg, официалният текст в ДВ не е прочетен",
-        new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 31), LastVerified,
-        NormativeConfirmation.SecondarySources);
+        "ЗИД на ЗДДС, ДВ бр. 115 от 30.12.2025 г. (в сила от 01.01.2026 г.); потвърдено от отговорното лице по официалните публикации в ДВ на 19.12.2026 г.",
+        new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 31), new DateOnly(2026, 12, 19),
+        NormativeConfirmation.ConfirmedByResponsiblePerson);
 
     private static NormativeRule NationalFrom2027(int year, decimal amount) => new(
         "Национален праг за задължителна регистрация",
@@ -82,6 +84,26 @@ public static class VatRegistrationRules
         if (unionAnnualTurnover < 0m)
             throw new ArgumentOutOfRangeException(nameof(unionAnnualTurnover), "Оборотът не може да е отрицателен.");
         return unionAnnualTurnover > UnionTurnoverLimit.Amount!.Value;
+    }
+
+    /// <summary>
+    /// Union turnover condition of the EU small-enterprise scheme: the Union annual turnover must not exceed
+    /// 100 000 € in the previous nor in the current calendar year. This is a separate rule from the Bulgarian
+    /// national registration threshold. The conditions of each member state where the exemption is used
+    /// (its national threshold, prior notification, the -EX number) are not checked here and are reported as such.
+    /// </summary>
+    public static EuSmeSchemeCheck CheckEuSmeScheme(decimal previousYearUnionTurnover, decimal currentYearUnionTurnover)
+    {
+        var reasons = new List<string>();
+        if (ExceedsUnionTurnoverLimit(previousYearUnionTurnover))
+            reasons.Add($"Оборотът в Съюза за предходната година ({previousYearUnionTurnover:N2} €) надхвърля {UnionTurnoverLimit.Amount:N0} €.");
+        if (ExceedsUnionTurnoverLimit(currentYearUnionTurnover))
+            reasons.Add($"Оборотът в Съюза за текущата година ({currentYearUnionTurnover:N2} €) надхвърля {UnionTurnoverLimit.Amount:N0} €.");
+        return new EuSmeSchemeCheck(reasons.Count == 0, reasons,
+        [
+            "Националният праг на всяка държава членка, в която се ползва освобождаването.",
+            "Предварителното уведомление и идентификационният номер с окончание „-EX“.",
+        ]);
     }
 
     /// <summary>

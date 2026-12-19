@@ -68,8 +68,8 @@ public class VatRegistrationRulesTests
         Assert.Contains("ДВ бр.", rule.Source);
         Assert.Equal(new DateOnly(year, 1, 1), rule.EffectiveFrom);
         Assert.Equal(new DateOnly(year, 12, 31), rule.EffectiveTo);
-        Assert.Equal(new DateOnly(2026, 12, 18), rule.LastVerified);
-        Assert.Equal(year == 2026 ? NormativeConfirmation.SecondarySources : NormativeConfirmation.OfficialText, rule.Confirmation);
+        Assert.Equal(year == 2026 ? new DateOnly(2026, 12, 19) : new DateOnly(2026, 12, 18), rule.LastVerified);
+        Assert.Equal(year == 2026 ? NormativeConfirmation.ConfirmedByResponsiblePerson : NormativeConfirmation.OfficialText, rule.Confirmation);
     }
 
     [Fact]
@@ -81,6 +81,42 @@ public class VatRegistrationRulesTests
         // The Union limit is a different rule from the national threshold.
         Assert.NotEqual(VatRegistrationRules.UnionTurnoverLimit.Amount, VatRegistrationRules.NationalThreshold(2027).Amount);
         Assert.NotNull(VatRegistrationRules.UnionTurnoverLimit.OpenQuestion);
+        // The Union limit is not one of the national thresholds of any year.
+        foreach (var year in new[] { 2026, 2027, 2028, 2029 })
+            Assert.NotEqual(100000m, VatTurnoverCalculator.ThresholdForYear(year));
+    }
+
+    [Theory]
+    [InlineData(100000, 100000, true)]
+    [InlineData(100000.01, 50000, false)]
+    [InlineData(50000, 100000.01, false)]
+    public void Eu_sme_scheme_checks_the_union_limit_for_the_previous_and_the_current_year(double previous, double current, bool met)
+    {
+        var check = VatRegistrationRules.CheckEuSmeScheme((decimal)previous, (decimal)current);
+        Assert.Equal(met, check.UnionLimitMet);
+        Assert.Equal(met ? 0 : 1, check.Reasons.Count);
+        // The destination member state's own conditions are never assumed to be met.
+        Assert.NotEmpty(check.NotChecked);
+    }
+
+    [Fact]
+    public async Task Exceedance_late_in_2027_shows_as_previous_year_in_2028_with_each_years_threshold()
+    {
+        await using var t = await TestDb.CreateAsync(vatRegistered: false);
+        var vat = new VatService(t.Db);
+        // 65 000 € in 2027: over the 2027 threshold (60 000) but under the 2028 threshold (70 000).
+        await vat.SaveTurnoverAdjustmentAsync(new VatTurnoverAdjustment
+        {
+            CompanyId = t.Company.Id, Date = new DateOnly(2027, 12, 30), Amount = 65000m,
+            Description = "Облагаеми доставки", Decision = VatTurnoverManualDecision.Include,
+            LegalBasis = "чл. 168в ЗДДС", EvidenceReference = "Справка № 2",
+        });
+        var y2028 = await vat.AnnualTurnoverAsync(t.Company.Id, 2028);
+        Assert.Equal(70000m, y2028.NationalThreshold);
+        Assert.False(y2028.ConfirmedThresholdExceeded);
+        Assert.Equal(60000m, y2028.PreviousYear!.NationalThreshold);
+        Assert.True(y2028.PreviousYearThresholdExceeded);
+        Assert.Equal(new DateOnly(2028, 1, 6), y2028.PreviousYear.ApplicationDeadline);
     }
 
     [Fact]
