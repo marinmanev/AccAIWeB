@@ -9,7 +9,8 @@ and updates. It takes about half an hour.
 | --- | --- | --- |
 | A Linux server (VPS) | Runs the app and the database | 2 CPU, 4 GB RAM, 40 GB disk is plenty to start. Pick a data centre in the EU (GDPR). Ubuntu 24.04. |
 | A domain name | The address offices open | Point an `A` record (and `AAAA` for IPv6) at the server's IP. |
-| An Anthropic API key (optional) | The AI assistant for offices that have no key of their own | From console.anthropic.com. Without it, each office enters its own key on the *Офис и потребители* page. |
+| A Cloudflare account (free) | The AI assistant, with no cost up to the free daily quota | See [AI assistant](#ai-assistant-cloudflare-workers-ai) below. Without it the assistant needs an Anthropic key. |
+| An Anthropic API key (optional) | Claude instead of the free model, only if Cloudflare is not set up | From console.anthropic.com. Offices can also enter their own key on the *Офис и потребители* page. |
 | Your details as the operator | Shown in the privacy policy and terms | Company or person name, e-mail, address, hosting provider. Have the texts checked by a lawyer before launch. |
 
 ## 1. Install Docker
@@ -113,6 +114,27 @@ one on nra.bg, save it as `BG_SAFT_Schema.xsd` in the `nap` volume and every off
 docker compose cp BG_SAFT_Schema.xsd web:/data/nap/BG_SAFT_Schema.xsd
 ```
 
+## AI assistant (Cloudflare Workers AI)
+
+The assistant runs on Cloudflare Workers AI by default, with the model `@cf/zai-org/glm-4.7-flash` through the
+OpenAI-compatible endpoint `https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/v1/chat/completions`.
+The Workers Free plan includes 10,000 Neurons a day for the whole account; past that, requests fail until 00:00 UTC
+(the Workers Paid plan bills the extra instead).
+
+1. In the Cloudflare dashboard, copy your **Account ID** (on the account home page or under Workers & Pages).
+2. Create an API token with the **Workers AI** template (*Workers AI → Use REST API → Create a Workers AI API Token*).
+   A custom token needs both **Workers AI - Read** and **Workers AI - Edit**.
+3. Put both in `.env` on the server, then `docker compose up -d`:
+
+   ```sh
+   CLOUDFLARE_ACCOUNT_ID=...
+   CLOUDFLARE_API_TOKEN=...
+   ```
+
+The id and token stay on the server: they are not in `appsettings.json`, not in the repository, and never sent to the
+browser. Each office is limited to `Assistant__DailyMessagesPerOffice` messages a day, so one office can't use up the
+shared quota. An office that enters its own Anthropic key uses Claude instead, with no daily limit.
+
 ## Settings
 
 All settings can be given in `.env` (see `docker-compose.yml`) or as environment variables with `__` between the
@@ -123,8 +145,16 @@ parts, for example `Assistant__DailyMessagesPerOffice=50`.
 | `ConnectionStrings__AccAI` | set by compose | PostgreSQL connection |
 | `Database__Provider` | `Postgres` in the image | `Sqlite` for a single-file trial |
 | `SignUp__Enabled` | `true` | `false` closes public sign-up; existing offices keep working |
-| `Assistant__ApiKey` | empty | Server's Anthropic key, used by offices without their own |
-| `Assistant__DailyMessagesPerOffice` | `30` | Limit per office per day on the server's key |
+| `CloudflareAI__AccountId` | empty | Cloudflare account id for Workers AI (secret: keep it in `.env`) |
+| `CloudflareAI__ApiToken` | empty | Cloudflare API token with the Workers AI permission (secret: keep it in `.env`) |
+| `CloudflareAI__Enabled` | `true` | `false` turns the free model off |
+| `CloudflareAI__Model` | `@cf/zai-org/glm-4.7-flash` | Workers AI model; it must support function calling |
+| `CloudflareAI__TimeoutSeconds` | `90` | Time limit for one call to Cloudflare |
+| `CloudflareAI__MaxRetries` | `2` | Retries after a rate limit, a 5xx or a dropped connection |
+| `CloudflareAI__MaxOutputTokens` | `8192` | Longest answer, reasoning included |
+| `CloudflareAI__RequestsPerMinute` | `30` | Calls to Cloudflare per minute from the whole server; `0` for no limit |
+| `Assistant__ApiKey` | empty | Server's Anthropic key, used only when Cloudflare is not set up |
+| `Assistant__DailyMessagesPerOffice` | `30` | Limit per office per day on the server's model (Cloudflare or Anthropic) |
 | `Legal__Operator`, `__Email`, `__Address`, `__Hosting` | empty | Shown on `/legal/privacy` and `/legal/terms` |
 | `DataProtection__KeysPath` | `/data/keys` | Where the encryption keys are kept |
 | `Saft__SchemaFolder` | `/data/nap` | NAP's SAF-T XSD files |

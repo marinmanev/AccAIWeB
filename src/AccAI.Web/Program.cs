@@ -80,6 +80,13 @@ builder.Services.AddScoped<AppSession>();
 builder.Services.AddScoped<AssistantState>();
 builder.Services.AddSingleton<AssistantUsage>();
 builder.Services.AddSingleton<AssistantKeys>();
+// AI assistant: Cloudflare Workers AI by default. The account id and token come from server-side environment
+// variables (CloudflareAI__AccountId, CloudflareAI__ApiToken) or a secret manager, never from the repository.
+var cloudflareAi = config.GetSection(AccAI.Data.Ai.CloudflareAiOptions.SectionName).Get<AccAI.Data.Ai.CloudflareAiOptions>() ?? new();
+builder.Services.AddSingleton(cloudflareAi);
+builder.Services.AddSingleton(new AccAI.Data.Ai.AssistantRateLimiter(cloudflareAi.RequestsPerMinute));
+// The provider applies its own timeout per call and lets a user's stop cancel it.
+builder.Services.AddHttpClient(AssistantKeys.CloudflareHttpClient, c => c.Timeout = Timeout.InfiniteTimeSpan);
 builder.Services.AddSingleton<LegalOptions>(_ => config.GetSection("Legal").Get<LegalOptions>() ?? new LegalOptions());
 builder.Services.AddSingleton<SignUpOptions>(_ => config.GetSection("SignUp").Get<SignUpOptions>() ?? new SignUpOptions());
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();

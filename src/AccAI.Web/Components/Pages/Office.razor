@@ -56,21 +56,26 @@ else
         <h2 style="margin-top:0">AI асистент</h2>
         @if (_ownKey)
         {
-            <p>Асистентът използва <b>собствения API ключ на офиса</b>. Няма дневен лимит от сървъра; разходите се плащат към Anthropic от вас.</p>
+            <p>Асистентът използва <b>Anthropic Claude със собствения API ключ на офиса</b>. Няма дневен лимит от сървъра; разходите се плащат към Anthropic от вас.</p>
             <button class="danger" disabled="@Busy" @onclick="() => SaveKeyAsync(null)">Премахни ключа</button>
         }
         else
         {
-            @if (Usage.ServerKey != null)
+            @if (Keys.ServerBackend == AssistantBackend.Cloudflare)
+            {
+                <p>Асистентът използва безплатния модел на сървъра (Cloudflare Workers AI, @Keys.CloudflareModel), до @Usage.DailyLimit съобщения на ден за целия офис. Не е нужен ключ.</p>
+                <p class="muted">По желание можете да въведете собствен API ключ на Anthropic, за да работи асистентът с Claude без дневен лимит. Разходите тогава се плащат към Anthropic от вас.</p>
+            }
+            else if (Keys.ServerBackend == AssistantBackend.Anthropic)
             {
                 <p>Асистентът използва общия ключ на сървъра, до @Usage.DailyLimit съобщения на ден за целия офис.</p>
             }
             else
             {
-                <p>На сървъра няма общ ключ. За да работи асистентът, въведете API ключ на офиса от console.anthropic.com.</p>
+                <p>На сървъра не е настроен AI модел. Администраторът на сървъра може да настрои Cloudflare Workers AI, или можете да въведете API ключ на Anthropic от console.anthropic.com.</p>
             }
             <div class="toolbar">
-                <label class="grow">API ключ на офиса (Anthropic)<input type="password" @bind="_key" autocomplete="off" placeholder="sk-ant-..." /></label>
+                <label class="grow">API ключ на офиса (Anthropic, по желание)<input type="password" @bind="_key" autocomplete="off" placeholder="sk-ant-..." /></label>
                 <button disabled="@(Busy || string.IsNullOrWhiteSpace(_key))" @onclick="() => SaveKeyAsync(_key)">Запиши ключа</button>
             </div>
             <p class="muted">Ключът се пази криптиран и не се показва отново.</p>

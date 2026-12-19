@@ -49,20 +49,21 @@
         @if (Chat.Busy) { <div class="msg activity">@(Chat.Status.Length > 0 ? Chat.Status : "Асистентът мисли…")</div> }
     </div>
     <div class="input">
-        <textarea @bind="_input" @bind:event="oninput" @onkeydown="KeyDown" placeholder="Напишете въпрос… (Enter изпраща, Shift+Enter за нов ред)" disabled="@(_key.Key == null)"></textarea>
+        <textarea @bind="_input" @bind:event="oninput" @onkeydown="KeyDown" placeholder="Напишете въпрос… (Enter изпраща, Shift+Enter за нов ред)" disabled="@(!_key.Available)"></textarea>
         @if (Chat.Busy) { <button @onclick="() => Chat.Cancel?.Cancel()">Спри</button> }
-        else { <button class="primary" disabled="@(_key.Key == null || string.IsNullOrWhiteSpace(_input))" @onclick="SendAsync">Изпрати</button> }
+        else { <button class="primary" disabled="@(!_key.Available || string.IsNullOrWhiteSpace(_input))" @onclick="SendAsync">Изпрати</button> }
     </div>
 </div>
 
 @code {
     private ElementReference _messages;
     private string _input = "";
-    private AssistantKeys.Choice _key = new(null, false, false);
+    private AssistantKeys.Choice _key = AssistantKeys.Choice.None;
 
-    private string KeyText => _key.IsOwn ? "Използва се API ключът на офиса."
-        : _key.IsServer ? $"Оставащи съобщения днес: {Usage.LeftToday(S.OfficeId!.Value)} от {Usage.DailyLimit}."
-        : S.IsAdmin ? "Няма API ключ. Добавете ключа на офиса в „Офис и потребители“." : "Няма API ключ. Помолете администратора на офиса да добави ключ.";
+    private string KeyText => _key.IsOwn ? $"{Keys.Describe(_key)} с API ключа на офиса."
+        : _key.IsServer ? $"{Keys.Describe(_key)}. Оставащи съобщения днес: {Usage.LeftToday(S.OfficeId!.Value)} от {Usage.DailyLimit}."
+        : S.IsAdmin ? "Асистентът не е настроен на сървъра. Можете да добавите API ключ на Anthropic в „Офис и потребители“."
+        : "Асистентът не е настроен. Помолете администратора на офиса.";
 
     protected override async Task LoadAsync()
     {
@@ -85,14 +86,14 @@
 
     private async Task KeyDown(KeyboardEventArgs e)
     {
-        if (e.Key == "Enter" && !e.ShiftKey && !Chat.Busy && _key.Key != null) await SendAsync();
+        if (e.Key == "Enter" && !e.ShiftKey && !Chat.Busy && _key.Available) await SendAsync();
     }
 
-    private AssistantChat CreateChat(string key)
+    private AssistantChat CreateChat(AssistantKeys.Choice choice)
     {
         var tools = new AssistantTools(S.CreateDb, S.CompanyId);
         tools.ProposalMade += p => Chat.Items.Add(new AssistantState.Proposal(p));
-        var chat = new AssistantChat(tools, key);
+        var chat = new AssistantChat(tools, Keys.CreateProvider(choice));
         chat.Activity += a => { Chat.Status = a.Label; InvokeAsync(StateHasChanged); };
         return chat;
     }
@@ -103,13 +104,13 @@
         if (text.Length == 0 || Chat.Busy) return;
         ErrorList.Clear();
         _key = await Keys.ForAsync(S);
-        if (_key.Key is not { } key) return;
+        if (!_key.Available) return;
         if (_key.IsServer && !Usage.TryUse(S.OfficeId!.Value))
         {
-            ErrorList.Add($"Дневният лимит от {Usage.DailyLimit} съобщения към асистента е изчерпан. Опитайте утре или добавете API ключ на офиса.");
+            ErrorList.Add($"Дневният лимит от {Usage.DailyLimit} съобщения към асистента е изчерпан. Опитайте утре.");
             return;
         }
-        if (Chat.Chat == null || Chat.ChatKey != key) { Chat.Chat = CreateChat(key); Chat.ChatKey = key; }
+        if (Chat.Chat == null || Chat.ChatKey != _key.Id) { Chat.Chat = CreateChat(_key); Chat.ChatKey = _key.Id; }
         _input = "";
         Chat.Items.Add(new AssistantState.Bubble(text, true));
         Chat.Busy = true;
@@ -127,7 +128,7 @@
         {
             if (chat != Chat.Chat) return;
             Log.LogWarning(ex, "Assistant request failed");
-            Chat.Items.Add(new AssistantState.Bubble(AssistantChat.Describe(ex), false, true));
+            Chat.Items.Add(new AssistantState.Bubble(chat.Describe(ex), false, true));
         }
         finally
         {
