@@ -6,11 +6,24 @@ public static class DocumentValidator
 {
     public static readonly decimal[] AllowedVatRates = { 20m, 9m, 0m };
 
+    /// <summary>Sales treatments are 0 and 10–19, purchase treatments 0 and 20–29 (see <see cref="VatTreatment"/>).</summary>
+    public static bool VatTreatmentAllowed(DocumentDirection direction, VatTreatment t) =>
+        t == VatTreatment.Standard || (direction == DocumentDirection.Sale ? (int)t is >= 10 and < 20 : (int)t is >= 20 and < 30);
+
     public static IReadOnlyList<string> Validate(Document doc, Company company)
     {
         var errors = new List<string>();
 
         if (doc.ContactId == 0) errors.Add("Изберете контрагент.");
+        // Values read from the database or a form are checked against the enums; an unknown value never passes.
+        if (!Enum.IsDefined(doc.Direction)) errors.Add("Невалидна посока на документа (продажба/покупка).");
+        if (!Enum.IsDefined(doc.Type)) errors.Add("Невалиден вид документ.");
+        if (!Enum.IsDefined(doc.PaymentMethod)) errors.Add("Невалиден начин на плащане.");
+        if (!Enum.IsDefined(doc.VatTreatment)) errors.Add("Невалидно третиране по ЗДДС.");
+        else if (Enum.IsDefined(doc.Direction) && !VatTreatmentAllowed(doc.Direction, doc.VatTreatment))
+            errors.Add(doc.Direction == DocumentDirection.Sale
+                ? "Избраното третиране по ЗДДС се отнася за покупки, а документът е продажба."
+                : "Избраното третиране по ЗДДС се отнася за продажби, а документът е покупка.");
         if (doc.Lines.Count == 0) errors.Add("Документът няма редове.");
         if (!Enum.IsDefined(typeof(VatTurnoverOverride), doc.VatTurnoverOverride))
             errors.Add("Изберете валидна класификация на оборота по чл. 168в ЗДДС.");
@@ -57,7 +70,8 @@ public static class DocumentValidator
             if (line.VatRate == 9m && (line.ReducedVatCategory == ReducedVatCategory.None ||
                                       !Enum.IsDefined(typeof(ReducedVatCategory), line.ReducedVatCategory)))
                 errors.Add($"Ред {n}: ставката 9% изисква основание по чл. 66а ЗДДС (настаняване, книги/периодика или стоки от приложение № 4).");
-            if (line.VatRate != 9m && line.ReducedVatCategory != ReducedVatCategory.None)
+            if (!Enum.IsDefined(line.ReducedVatCategory)) errors.Add($"Ред {n}: невалидно основание за намалена ставка.");
+            else if (line.VatRate != 9m && line.ReducedVatCategory != ReducedVatCategory.None)
                 errors.Add($"Ред {n}: основание за намалена ставка може да се посочи само при 9% ДДС.");
             if (line.AccountId == 0) errors.Add($"Ред {n}: изберете сметка.");
         }

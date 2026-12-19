@@ -197,18 +197,18 @@ public class PayrollTests
     {
         await using var t = await TestDb.CreateAsync();
         var svc = new PayrollService(t.Db, t.Ledger);
-        var employee = Emp(egn: "0841010001"); // 01.01.2008 (month 41 encodes January 2000s).
+        var employee = Emp(egn: "0941010005"); // 01.01.2009 (month 41 encodes January 2000s): 17 in March 2026.
         employee.CompanyId = t.Company.Id;
         await svc.SaveEmployeeAsync(employee);
         t.Db.Absences.Add(new Absence
         {
             EmployeeId = employee.Id, Type = AbsenceType.SickLeave,
-            From = new DateOnly(2025, 3, 10), To = new DateOnly(2025, 3, 13),
+            From = new DateOnly(2026, 3, 10), To = new DateOnly(2026, 3, 13),
             SickLeaveReason = SickLeaveReason.GeneralIllness,
         });
         await t.Db.SaveChangesAsync();
 
-        var run = await svc.CalculateAsync(t.Company.Id, 2025, 3);
+        var run = await svc.CalculateAsync(t.Company.Id, 2026, 3);
         var slip = Assert.Single(run.Payslips);
         Assert.Equal(2, slip.SickDaysEmployer);
         Assert.Equal(2, slip.SickDaysNoi);
@@ -264,9 +264,10 @@ public class PayrollTests
     public void MinimumInsurableIncomeFromAppendix1AIsAppliedInAugust2026()
     {
         var employee = Emp(salary: 400m);
-        employee.NkpdCode = "14111001"; // qualifying group 1
+        employee.NkpdCode = "11207023"; // НКПД class 1 – qualification group 1
         var company = Company();
-        company.ActivityCode = "5510"; // accommodation activity; group 1 floor in Appendix 1A
+        company.ActivityCode = "5510"; // КИД 55.10 hotels: row 61 of Appendix 1A, group 1
+        company.MainActivityNumber = "61";
         var p = PayrollCalculator.Calculate(employee, company, 2026, 8, Array.Empty<Absence>());
         Assert.Equal(1100m, p.InsurableIncome);
     }
@@ -361,14 +362,6 @@ public class PayrollTests
         await svc.SaveEmployeeAsync(e);
         await svc.CalculateAsync(t.Company.Id, 2026, 3);
 
-        var missing = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.D1FileAsync(t.Company.Id, 2026, 3));
-        Assert.Contains(missing.Errors, m => m.Contains("НКПД"));
-
-        t.Company.ActivityCode = "6920";
-        t.Company.MainActivityNumber = "1";
-        e.NkpdCode = "24112001";
-        await t.Db.SaveChangesAsync();
-
         System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
         var enc = System.Text.Encoding.GetEncoding(1251);
         var d1 = await svc.D1FileAsync(t.Company.Id, 2026, 3);
@@ -421,7 +414,6 @@ public class PayrollTests
         var svc = new PayrollService(t.Db, t.Ledger);
         var e = Emp();
         e.CompanyId = t.Company.Id;
-        e.NkpdCode = "24112001";
         await svc.SaveEmployeeAsync(e);
         var run = await svc.CalculateAsync(t.Company.Id, 2026, 3);
         t.Db.Absences.Add(new Absence
@@ -450,13 +442,12 @@ public class PayrollTests
         Assert.Contains(ex.Errors, m => m.Contains("минималната"));
     }
 
-    private static Company Company() => new() { Id = 1, AccidentRate = 0.4m };
+    private static Company Company() => Nomenclatures.PayrollFixtures.Company();
 
     private static Employee Emp(decimal salary = 2000m, string egn = "7501020018") => new()
     {
         Id = 0, FirstName = "Иван", MiddleName = "Петров", LastName = "Иванов", Egn = egn, Position = "Счетоводител",
         StartDate = new DateOnly(2025, 1, 1), BaseSalary = salary, PriorExperienceYears = 5,
-        // Before 01.08.2026 AccAI has no verified МОД table, so the accountant enters it with its source.
-        MinimumInsurableIncomeOverride = TestDb.ManualMinimumInsurableIncome, MinimumInsurableIncomeSource = TestDb.ManualMinimumInsurableIncomeSource,
+        NkpdCode = Nomenclatures.PayrollFixtures.Accountant, // НКПД 2411 6004 Счетоводител, group 2
     };
 }

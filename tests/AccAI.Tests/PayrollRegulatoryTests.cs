@@ -12,14 +12,13 @@ namespace AccAI.Tests;
 /// </summary>
 public class PayrollRegulatoryTests
 {
-    private static Company Company(string activity = "") => new() { Id = 1, AccidentRate = 0.4m, ActivityCode = activity };
+    private static Company Company(string activity = Nomenclatures.PayrollFixtures.Activity, string row = Nomenclatures.PayrollFixtures.ActivityRow) =>
+        new() { Id = 1, ActivityCode = activity, MainActivityNumber = row };
 
-    private static Employee Emp(decimal salary, DateOnly? start = null, int hours = 8, string nkpd = "", bool manualMod = true) => new()
+    private static Employee Emp(decimal salary, DateOnly? start = null, int hours = 8, string nkpd = Nomenclatures.PayrollFixtures.Accountant) => new()
     {
         FirstName = "Мария", MiddleName = "Петрова", LastName = "Георгиева", Egn = "7501020018", Position = "Счетоводител",
         StartDate = start ?? new DateOnly(2026, 1, 1), BaseSalary = salary, HoursPerDay = hours, NkpdCode = nkpd,
-        MinimumInsurableIncomeOverride = manualMod ? TestDb.ManualMinimumInsurableIncome : null,
-        MinimumInsurableIncomeSource = manualMod ? TestDb.ManualMinimumInsurableIncomeSource : null,
     };
 
     private static void AssertEmployeeSide(Payslip p, decimal insurable, decimal contributions, decimal tax, decimal net)
@@ -182,22 +181,17 @@ public class PayrollRegulatoryTests
     {
         await using var t = await TestDb.CreateAsync();
         var svc = new PayrollService(t.Db, t.Ledger);
-        var e = Emp(2000m, manualMod: false);
+        var e = Emp(2000m, nkpd: "");
         e.CompanyId = t.Company.Id;
         await svc.SaveEmployeeAsync(e);
-        // March 2026: no verified table in AccAI and nothing entered by hand.
-        var ex = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.CalculateAsync(t.Company.Id, 2026, 3));
-        Assert.Contains(ex.Errors, m => m.Contains("няма проверена таблица"));
-        // August 2026: the table applies but the codes are missing.
-        ex = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.CalculateAsync(t.Company.Id, 2026, 8));
+        // Without an НКПД code there is no qualification group, so no МОД: the payroll stops, nothing is assumed.
+        var ex = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.CalculateAsync(t.Company.Id, 2026, 8));
         Assert.Contains(ex.Errors, m => m.Contains("НКПД"));
-
-        // A manual value needs its source.
-        e.MinimumInsurableIncomeOverride = 700m;
-        var save = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.SaveEmployeeAsync(e));
-        Assert.Contains(save.Errors, m => m.Contains("източника"));
-        e.MinimumInsurableIncomeSource = "ЗБДОО 2026, приложение № 1, КИД 69.20, група 2";
+        // 2027: no promulgated ЗБДОО 2027 and no imported table, so the payroll is refused.
+        e.NkpdCode = Nomenclatures.PayrollFixtures.Accountant;
         await svc.SaveEmployeeAsync(e);
+        ex = await Assert.ThrowsAsync<ValidationFailedException>(() => svc.CalculateAsync(t.Company.Id, 2027, 1));
+        Assert.Contains(ex.Errors, m => m.Contains("2027"));
         var run = await svc.CalculateAsync(t.Company.Id, 2026, 3);
         Assert.Single(run.Payslips);
     }
@@ -206,7 +200,7 @@ public class PayrollRegulatoryTests
     public void Part_time_employee_is_insured_on_the_prorated_minimum_insurable_income()
     {
         // August 2026, КИД 69.20, НКПД group 2: appendix 1A = 826. Four hours a day: МОД 413, gross 700 x 4/8 = 350.
-        var e = Emp(700m, hours: 4, nkpd: "24111001", manualMod: false);
+        var e = Emp(700m, hours: 4);
         var p = PayrollCalculator.Calculate(e, Company("6920"), 2026, 8, []);
         Assert.Equal(350m, p.Gross);
         // Base 413 -> 27.18 + 9.09 + 5.78 + 1.65 + 13.22 = 56.92; tax (350 - 56.92) x 10% = 29.31; net 263.77.
@@ -217,7 +211,7 @@ public class PayrollRegulatoryTests
     public void Full_time_salary_below_the_activity_minimum_is_insured_on_the_minimum()
     {
         // August 2026, group 2, 826 > gross 700. Base 826 -> 54.35 + 18.17 + 11.56 + 3.30 + 26.43 = 113.81; tax 58.62; net 527.57.
-        var p = PayrollCalculator.Calculate(Emp(700m, nkpd: "24111001", manualMod: false), Company("6920"), 2026, 8, []);
+        var p = PayrollCalculator.Calculate(Emp(700m), Company("6920"), 2026, 8, []);
         AssertEmployeeSide(p, 826m, 113.81m, 58.62m, 527.57m);
     }
 
@@ -230,16 +224,24 @@ public class PayrollRegulatoryTests
         var p = PayrollCalculator.Calculate(e, Company(), 2026, 3, []);
         Assert.Equal((9, 12), (p.DaysWorked, p.DaysOutsideContract));
         Assert.Equal(900m, p.Gross); // 2100 / 21 x 9
-        // МОД 620.20 x 9/21 = 265.80 < 900. Base 900 -> 59.22 + 19.80 + 12.60 + 3.60 + 28.80 = 124.02; tax 77.60; net 698.38.
+        // МОД (Appendix 1, row 70, group 2) prorated for 9 of 21 days stays below 900. Base 900 -> 59.22 + 19.80 + 12.60 + 3.60 + 28.80 = 124.02; tax 77.60; net 698.38.
         AssertEmployeeSide(p, 900m, 124.02m, 77.60m, 698.38m);
     }
 
     [Fact]
     public void Manual_minimum_insurable_income_below_the_minimum_wage_is_refused()
     {
-        var e = Emp(2000m);
+        // 2027 has no imported МОД table; a complete manual entry is still checked against the 2027 minimum wage (660).
+        var e = Emp(2000m, start: new DateOnly(2027, 1, 1));
         e.MinimumInsurableIncomeOverride = 600m;
-        var ex = Assert.Throws<RegulatoryDataMissingException>(() => PayrollCalculator.Calculate(e, Company(), 2026, 3, []));
+        e.MinimumInsurableIncomeLaw = "ЗБДОО 2027";
+        e.MinimumInsurableIncomeAppendix = "Приложение № 1";
+        e.MinimumInsurableIncomeRow = 70;
+        e.MinimumInsurableIncomeActivityCode = "69.20";
+        e.MinimumInsurableIncomeGroup = 2;
+        var (basis, errors) = PayrollNormative.TryResolve(Company(), e, new DateOnly(2027, 1, 31));
+        Assert.Null(basis);
+        var ex = new { Message = string.Join("\n", errors) };
         Assert.Contains("под минималната работна заплата", ex.Message);
     }
 }

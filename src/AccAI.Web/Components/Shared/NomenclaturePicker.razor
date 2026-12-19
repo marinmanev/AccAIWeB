@@ -1,0 +1,73 @@
+@using AccAI.Core.Nomenclatures
+@* Search-and-pick from an official classification (КИД-2025, НКПД-2011). Only codes that exist, can be assigned and are
+   in force on Date can be picked; free text is never stored as a code. *@
+
+<div class="nomenclature-picker">
+    @if (Source is null)
+    {
+        <div class="alert blocking small">Няма зареден официален справочник „@Title“ за @Date.ToString("dd.MM.yyyy") г. Изборът не е възможен.</div>
+    }
+    else
+    {
+        @if (Selected is { } sel)
+        {
+            <div class="picked">
+                <b>@sel.Code</b> – @sel.Name
+                <button type="button" class="link small" @onclick="ClearAsync" disabled="@Disabled">промени</button>
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(Value))
+        {
+            <div class="alert error small">Код „@Value“ не е валиден в @Source.DisplayName към @Date.ToString("dd.MM.yyyy") г. Изберете код от справочника.</div>
+        }
+        @if (Selected is null || _searching)
+        {
+            <input placeholder="@Placeholder" value="@_query" @oninput="OnInput" disabled="@Disabled" aria-label="@("Търсене в " + Title)" />
+            @if (_results.Count > 0)
+            {
+                <ul class="picker-results">
+                    @foreach (var r in _results)
+                    {
+                        <li><button type="button" @onclick="() => PickAsync(r)"><b>@r.Code</b> @r.Name</button></li>
+                    }
+                </ul>
+            }
+            else if (_query.Trim().Length >= 2)
+            {
+                <div class="muted small">Няма намерени кодове.</div>
+            }
+        }
+        <div class="muted small">@Source.Manifest.Version · източник: <a href="@Source.Manifest.SourceUrl" target="_blank" rel="noopener">@Source.Manifest.OriginalFileName</a></div>
+    }
+</div>
+
+@code {
+    [Parameter] public string Title { get; set; } = "";
+    [Parameter] public Classification? Source { get; set; }
+    /// <summary>The code as in the classification (КИД "62.01", НКПД "24116001").</summary>
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public EventCallback<ClassificationItem?> OnPicked { get; set; }
+    [Parameter] public DateOnly Date { get; set; } = DateOnly.FromDateTime(DateTime.Today);
+    [Parameter] public string Placeholder { get; set; } = "Търсене по код или наименование";
+    [Parameter] public bool Disabled { get; set; }
+
+    private string _query = "";
+    private bool _searching;
+    private List<ClassificationItem> _results = [];
+
+    private ClassificationItem? Selected => Source is not null && !string.IsNullOrEmpty(Value) && Source.Check(Value, Date) is { IsValid: true } c ? c.Item : null;
+
+    private void OnInput(ChangeEventArgs e)
+    {
+        _query = e.Value?.ToString() ?? "";
+        _results = _query.Trim().Length >= 2 && Source is not null ? Source.Search(_query, Date, 25).ToList() : [];
+    }
+
+    private async Task PickAsync(ClassificationItem item)
+    {
+        _searching = false; _query = ""; _results = [];
+        await OnPicked.InvokeAsync(item);
+    }
+
+    private Task ClearAsync() { _searching = true; return Task.CompletedTask; }
+}

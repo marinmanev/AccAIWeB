@@ -113,7 +113,8 @@ else
         ItemKind.Goods => "стока",
         ItemKind.Material => "материал",
         ItemKind.Product => "продукция",
-        _ => "услуга",
+        ItemKind.Service => "услуга",
+        _ => "невалиден вид",
     };
 
     private static Item CopyItem(Item i) => new()

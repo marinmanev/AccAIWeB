@@ -147,6 +147,8 @@ using (var db = new AccAIDbContext(options))
     Database.Migrate(db);
     // The verified static tables become the first versions of the normative rules (once).
     await new RegulatoryRuleEngine(db).SeedBaselineAsync();
+    // The shipped nomenclature datasets get their approval records; only the verified baseline is active without approval.
+    await new NomenclatureService(db).SyncAsync();
 }
 
 app.UseForwardedHeaders();

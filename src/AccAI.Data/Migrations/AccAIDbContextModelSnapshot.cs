@@ -146,6 +146,21 @@ namespace AccAI.Data.Migrations
                     b.Property<decimal>("AccidentRate")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("AccidentRateIsManual")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("AccidentRateManualAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AccidentRateManualBasis")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AccidentRateManualBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AccidentRateManualReason")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ActivityCode")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -522,8 +537,32 @@ namespace AccAI.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("MinimumIncomePersonnel")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("MinimumInsurableIncomeActivityCode")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MinimumInsurableIncomeAppendix")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("MinimumInsurableIncomeEnteredAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MinimumInsurableIncomeEnteredBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("MinimumInsurableIncomeGroup")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("MinimumInsurableIncomeLaw")
+                        .HasColumnType("TEXT");
+
                     b.Property<decimal?>("MinimumInsurableIncomeOverride")
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("MinimumInsurableIncomeRow")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("MinimumInsurableIncomeSource")
                         .HasColumnType("TEXT");
@@ -956,6 +995,18 @@ namespace AccAI.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<decimal?>("AccidentRate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("AccidentRateManual")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AccidentRateSource")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ActivityCode")
+                        .HasColumnType("TEXT");
+
                     b.Property<decimal>("BasePay")
                         .HasColumnType("TEXT");
 
@@ -1025,13 +1076,31 @@ namespace AccAI.Data.Migrations
                     b.Property<int>("MaternityDays")
                         .HasColumnType("INTEGER");
 
+                    b.Property<decimal?>("MinimumInsurableIncome")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("MinimumInsurableIncomeManual")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("MinimumInsurableIncomeRow")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("MinimumInsurableIncomeSource")
+                        .HasColumnType("TEXT");
+
                     b.Property<decimal>("Net")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("NkpdCode")
                         .HasColumnType("TEXT");
 
                     b.Property<int>("PaidLeaveDays")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("PayrollRunId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("QualificationGroup")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("SickDaysEmployer")
@@ -1500,6 +1569,80 @@ namespace AccAI.Data.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Warehouses");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Nomenclatures.NomenclatureDataset", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ApprovedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ApprovedBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DatasetSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly>("ImportedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ItemCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OriginalFileName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OriginalSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("RegisteredAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ResourceName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceUrl")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("StatusReason")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly>("ValidFrom")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly?>("ValidTo")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DatasetSha256")
+                        .IsUnique();
+
+                    b.HasIndex("Kind", "Status");
+
+                    b.ToTable("NomenclatureDatasets");
                 });
 
             modelBuilder.Entity("AccAI.Core.Regulatory.GazetteIssue", b =>

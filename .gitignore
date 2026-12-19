@@ -15,3 +15,6 @@ vm/out/
 
 # Python wheels downloaded for local tooling
 *.whl
+
+# Archive of downloaded regulatory documents written by a running server
+regulatory-archive/

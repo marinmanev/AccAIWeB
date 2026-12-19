@@ -1,3 +1,6 @@
 # Official NAP files and the built-in schema must stay byte-identical (SHA-256 is checked by tests).
 docs/saft/official/** -text
 src/AccAI.Data/Saft/*.xsd -text
+# Official sources of the nomenclatures and the imported datasets: their SHA-256 is recorded and checked by tests.
+docs/official-sources/** -text
+src/AccAI.Core/Nomenclatures/Data/*.json -text

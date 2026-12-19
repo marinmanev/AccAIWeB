@@ -255,7 +255,7 @@ public class RegulatoryRulesTests
         {
             CompanyId = t.Company.Id, FirstName = "Иван", MiddleName = "Петров", LastName = "Иванов", Egn = "7501020018", Position = "Счетоводител",
             StartDate = new DateOnly(2025, 1, 1), BaseSalary = 3000m, PriorExperienceYears = 5,
-            MinimumInsurableIncomeOverride = TestDb.ManualMinimumInsurableIncome, MinimumInsurableIncomeSource = TestDb.ManualMinimumInsurableIncomeSource,
+            NkpdCode = AccAI.Tests.Nomenclatures.PayrollFixtures.Accountant,
         });
         var run = await payroll.CalculateAsync(t.Company.Id, 2026, 3);
         var slip = run.Payslips.Single();

@@ -16,6 +16,7 @@ public class FixedAssetService(AccAIDbContext db, LedgerService ledger)
     {
         var errors = new List<string>();
         if (string.IsNullOrWhiteSpace(a.Code)) errors.Add("Въведете инвентарен номер.");
+        if (!Enum.IsDefined(a.TaxCategory)) { errors.Add("Невалидна данъчна категория (I–VII, чл. 55 ЗКПО)."); throw new ValidationFailedException(errors); }
         if (string.IsNullOrWhiteSpace(a.Name)) errors.Add("Въведете наименование.");
         if (a.Cost <= 0) errors.Add("Стойността трябва да е положителна.");
         if (a.SalvageValue < 0 || a.SalvageValue >= a.Cost) errors.Add("Остатъчната стойност е между 0 и стойността на актива.");

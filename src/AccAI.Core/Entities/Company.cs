@@ -26,11 +26,26 @@ public class Company
     public string VatSubmitterName { get; set; } = "";
     /// <summary>True when the submitter is the legal representative (R), false for an authorised person (A).</summary>
     public bool VatSubmitterIsManager { get; set; } = true;
-    /// <summary>Contribution rate for work accidents (ТЗПБ), 0.4% to 1.1% by economic activity.</summary>
+    /// <summary>
+    /// ТЗПБ rate entered by hand. Used only while <see cref="AccidentRateIsManual"/> is set, as an explicit exception
+    /// with a reason and legal basis; otherwise the rate comes from Appendix 2/2A of the State Social Security Budget
+    /// Act by the main activity. Values entered before the official tables were introduced stay here unchanged.
+    /// </summary>
     public decimal AccidentRate { get; set; } = 0.4m;
-    /// <summary>Код на икономическа дейност (КИД-2025) for Декларация образец 1.</summary>
+    /// <summary>The accountant applies <see cref="AccidentRate"/> instead of the official table (recorded in the regulatory journal).</summary>
+    public bool AccidentRateIsManual { get; set; }
+    /// <summary>Why the official ТЗПБ rate is not used.</summary>
+    public string? AccidentRateManualReason { get; set; }
+    /// <summary>Legal basis of the manual rate: act, article, appendix, row.</summary>
+    public string? AccidentRateManualBasis { get; set; }
+    public string? AccidentRateManualBy { get; set; }
+    public DateTime? AccidentRateManualAt { get; set; }
+    /// <summary>Код на основната икономическа дейност – a class of КИД-2025, kept as the 4 digits of Декларация образец 1 (e.g. 6201).</summary>
     public string ActivityCode { get; set; } = "";
-    /// <summary>Пореден номер на основната икономическа дейност на осигурителя (2 digits, Декларация образец 1, т. 12.3).</summary>
+    /// <summary>
+    /// Пореден номер на основната икономическа дейност (Декларация образец 1, т. 12.3): the number of the row of
+    /// Appendix 1/1A to the State Social Security Budget Act in which the main activity is determined.
+    /// </summary>
     public string MainActivityNumber { get; set; } = "";
     public bool IsArchived { get; set; }
 

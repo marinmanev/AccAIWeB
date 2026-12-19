@@ -14,20 +14,32 @@ public static class PayrollCalculator
         Employee e, Company company, int year, int month, IEnumerable<Absence> absences, decimal bonus = 0,
         IReadOnlyDictionary<DateOnly, decimal>? paidLeaveDailyBases = null,
         IReadOnlyDictionary<DateOnly, decimal>? sickLeaveDailyBases = null,
-        PayrollRates? rates = null)
+        PayrollRates? rates = null, PayrollNormativeBasis? normative = null)
     {
         var monthEnd = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
         // The caller passes the rates resolved from the versioned rule store; without them the verified static table applies.
         rates ??= PayrollRates.For(monthEnd);
         var p = Earnings(e, year, month, absences, bonus, paidLeaveDailyBases, sickLeaveDailyBases, rates.EmployerSickPayPercent);
 
-        // Employer-paid sick remuneration under КСО art. 40(5) is included in insurable income.
-        // Apply the activity/qualification minimum proportionally to hours and insured working days.
-        // A missing table stops the calculation instead of silently leaving out the threshold.
-        var (minimumMonthly, _) = PayrollRates.MinimumInsurableIncomeFor(company.ActivityCode, e.NkpdCode, monthEnd, e.Position,
-            e.MinimumInsurableIncomeOverride, e.MinimumInsurableIncomeSource, e.FullName);
-        var minimumForMonth = p.WorkingDays == 0 ? 0m :
-            minimumMonthly * e.HoursPerDay / 8m * (p.DaysWorked + p.PaidLeaveDays + p.SickDaysEmployer) / p.WorkingDays;
+        // КИД, НКПД, МОД and ТЗПБ from the official nomenclatures and tables; an unknown code or a missing row stops here.
+        normative ??= PayrollNormative.Resolve(company, e, monthEnd);
+        p.ActivityCode = normative.Activity.Code;
+        p.NkpdCode = normative.Occupation.Code;
+        p.QualificationGroup = normative.QualificationGroup;
+        p.MinimumInsurableIncome = normative.MinimumInsurableIncome;
+        p.MinimumInsurableIncomeRow = normative.MinimumInsurableIncomeRow;
+        p.MinimumInsurableIncomeManual = normative.MinimumInsurableIncomeManual;
+        p.MinimumInsurableIncomeSource = normative.MinimumInsurableIncomeSource;
+        p.AccidentRate = normative.AccidentRate;
+        p.AccidentRateManual = normative.AccidentRateManual;
+        p.AccidentRateSource = normative.AccidentRateSource;
+
+        // Note 1 to Appendix 1/1A: for part-time work or an incomplete month the МОД is proportional to the statutory
+        // working time and to the full number of working days of the month. The table amount is the full-time monthly
+        // value; it is prorated exactly once here (hours, then insured days). Employer-paid sick days count as insured
+        // (КСО, чл. 40, ал. 5). Days outside the contract, unpaid leave and days paid by НОИ are not insured days.
+        var minimumForMonth = MinimumInsurableIncomeForMonth(normative.MinimumInsurableIncome, e.HoursPerDay,
+            p.DaysWorked + p.PaidLeaveDays + p.SickDaysEmployer, p.WorkingDays);
         p.InsurableIncome = Math.Min(Math.Max(p.Gross, minimumForMonth), rates.MaxInsurableIncome);
         var old = BulgarianIds.BirthDateFromEgn(e.Egn) is { Year: < 1960 };
         var b = p.InsurableIncome;
@@ -39,7 +51,7 @@ public static class PayrollCalculator
         p.ErSickness = R(b * rates.ErSickness / 100m);
         p.EeUnemployment = R(b * rates.EeUnemployment / 100m);
         p.ErUnemployment = R(b * rates.ErUnemployment / 100m);
-        p.ErAccident = R(b * company.AccidentRate / 100m);
+        p.ErAccident = R(b * normative.AccidentRate / 100m);
         p.ErGuarantee = R(b * rates.ErGuarantee / 100m);
         p.EeHealth = R(b * rates.EeHealth / 100m);
         p.ErHealth = R(b * rates.ErHealth / 100m);
@@ -49,6 +61,13 @@ public static class PayrollCalculator
         p.Net = p.Gross - p.EmployeeContributions - p.IncomeTax;
         return p;
     }
+
+    /// <summary>
+    /// The МОД for the month: the full-time monthly amount × hours per day / 8 × insured working days / working days of
+    /// the month. Applied to the unprorated table value only.
+    /// </summary>
+    public static decimal MinimumInsurableIncomeForMonth(decimal fullTimeMonthly, int hoursPerDay, int insuredDays, int workingDays) =>
+        workingDays == 0 ? 0m : fullTimeMonthly * hoursPerDay / 8m * insuredDays / workingDays;
 
     /// <summary>
     /// Working days, absences and earnings of the month (gross pay), without contributions or tax.
