@@ -198,6 +198,8 @@ public static class OfficeTransfer
         await strategy.ExecuteAsync(async () =>
         {
             await using var tx = await db.Database.BeginTransactionAsync();
+            if (await db.RetentionRecords.AnyAsync(r => r.LegalHold))
+                throw new ValidationFailedException(["Офисът не е закрит: фирма от офиса е под законово задържане в регистъра за съхранение."]);
             report = await VerifyAsync(db, archive);
             if (!report.IsValid)
                 throw new ValidationFailedException(new[] { "Офисът не е закрит: архивът не е потвърден." }.Concat(report.Errors).ToList());

@@ -56,6 +56,7 @@ public static class DataTransfer
         ("TaxResearchDevelopmentExpenses", [("CompanyId", "Companies")]),
         ("TaxDifferences", [("CompanyId", "Companies")]),
         ("TaxDifferenceReversals", [("CompanyId", "Companies"), ("TaxDifferenceId", "TaxDifferences")]),
+        ("RetentionRecords", [("CompanyId", "Companies")]),
         ("PayrollRuns", [("CompanyId", "Companies"), ("JournalEntryId", "JournalEntries")]),
         ("Payslips", [("PayrollRunId", "PayrollRuns"), ("EmployeeId", "Employees")]),
         ("AuditLog", [("CompanyId", "Companies")]),
