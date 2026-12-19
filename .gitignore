@@ -12,3 +12,6 @@ accai-web.db*
 
 .env
 vm/out/
+
+# Python wheels downloaded for local tooling
+*.whl
