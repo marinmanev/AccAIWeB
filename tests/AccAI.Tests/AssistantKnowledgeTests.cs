@@ -513,3 +513,38 @@ public class AssistantQuotaTests
         Assert.Single(model.Requests); // the second call never went out
     }
 }
+
+public class RegulatoryRuleKnowledgeTests
+{
+    [Fact]
+    public async Task OnlyActiveApprovedRulesWithASourceReachTheAssistant()
+    {
+        await using var t = await TestDb.CreateAsync();
+        AccAI.Core.Regulatory.RegulatoryRule Rule(string code, AccAI.Core.Regulatory.RegulatoryApprovalStatus status, int version = 1,
+            string? hash = "abc", string? approvedBy = "Проверяващ") => new()
+        {
+            RuleCode = code, RuleName = "Тестово правило " + code, Category = AccAI.Core.Regulatory.RegulatoryArea.MinimumWage,
+            Value = 100 + version, Unit = "EUR", ValidFrom = new DateOnly(2026, 1, 1), LegalAct = "ПМС", LegalArticle = "чл. 1",
+            LegalParagraph = "ал. 1", GazetteIssue = "ДВ бр. 1/2026", SourceUrl = "https://dv.parliament.bg/", SourceHash = hash,
+            ApprovalStatus = status, ApprovedBy = approvedBy, ApprovedAt = approvedBy == null ? null : DateTime.UtcNow,
+            Version = version, CreatedBy = "система", CreatedAt = DateTime.UtcNow,
+        };
+        t.Db.RegulatoryRules.AddRange(
+            Rule("TEST_ACTIVE", AccAI.Core.Regulatory.RegulatoryApprovalStatus.Active, 1),
+            Rule("TEST_ACTIVE", AccAI.Core.Regulatory.RegulatoryApprovalStatus.Active, 2),
+            Rule("TEST_PENDING", AccAI.Core.Regulatory.RegulatoryApprovalStatus.PendingApproval),
+            Rule("TEST_REVIEW", AccAI.Core.Regulatory.RegulatoryApprovalStatus.NeedsLegalReview),
+            Rule("TEST_DRAFT", AccAI.Core.Regulatory.RegulatoryApprovalStatus.Draft),
+            Rule("TEST_NOHASH", AccAI.Core.Regulatory.RegulatoryApprovalStatus.Active, hash: null),
+            Rule("TEST_NOAPPROVER", AccAI.Core.Regulatory.RegulatoryApprovalStatus.Active, approvedBy: null));
+        await t.Db.SaveChangesAsync();
+
+        var found = await new RegulatoryRuleKnowledge(t.NewContext).FindAsync("TEST", new DateOnly(2026, 6, 1));
+
+        var rule = Assert.Single(found);
+        Assert.Equal("TEST_ACTIVE", rule.RuleCode);
+        Assert.Equal(2, rule.Version); // the highest active version
+        Assert.Equal("чл. 1", rule.LegalArticle);
+        Assert.Empty(await new RegulatoryRuleKnowledge(t.NewContext).FindAsync("TEST", new DateOnly(2025, 6, 1)));
+    }
+}

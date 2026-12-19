@@ -93,8 +93,9 @@ builder.Services.AddHttpClient(AssistantKeys.CloudflareHttpClient, c => c.Timeou
 builder.Services.AddSingleton(config["Assistant:KnowledgePath"] is { Length: > 0 } helpFolder
     ? AccAI.Data.Ai.Knowledge.AccAIKnowledgeBase.FromFolder(helpFolder)
     : AccAI.Data.Ai.Knowledge.AccAIKnowledgeBase.Embedded());
-// Approved legal rules from the Regulatory Intelligence Center; none until it is installed.
-builder.Services.AddSingleton<AccAI.Data.Ai.IRegulatoryKnowledge>(AccAI.Data.Ai.NoRegulatoryKnowledge.Instance);
+// Approved legal rules in force from the Regulatory Intelligence Center (shared law, read without an office).
+builder.Services.AddSingleton<AccAI.Data.Ai.IRegulatoryKnowledge>(_ =>
+    new AccAI.Data.Ai.RegulatoryRuleKnowledge(() => new AccAIDbContext(options, new RegulatoryActor("system:assistant"))));
 builder.Services.AddSingleton<LegalOptions>(_ => config.GetSection("Legal").Get<LegalOptions>() ?? new LegalOptions());
 builder.Services.AddSingleton<SignUpOptions>(_ => config.GetSection("SignUp").Get<SignUpOptions>() ?? new SignUpOptions());
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
