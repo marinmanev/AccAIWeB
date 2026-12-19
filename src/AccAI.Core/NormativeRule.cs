@@ -22,3 +22,24 @@ public sealed record NormativeRule(
     DateOnly LastVerified,
     NormativeConfirmation Confirmation,
     string? OpenQuestion = null);
+
+/// <summary>State of a regulatory question that AccAI cannot settle on its own.</summary>
+public enum RegulatoryQuestionStatus
+{
+    /// <summary>The official NAP document that settles it was not available or does not settle it; ask NAP.</summary>
+    NeedsNRAClarification,
+    /// <summary>The legal basis is unclear; a person responsible for legal compliance must decide.</summary>
+    NeedsLegalReview,
+    /// <summary>Settled from an official source or by the responsible person.</summary>
+    Resolved,
+}
+
+/// <summary>An open regulatory question with what was checked, so the behaviour of the program can be traced to it.</summary>
+public sealed record RegulatoryQuestion(
+    string Code,
+    string Title,
+    RegulatoryQuestionStatus Status,
+    string Finding,
+    string Behaviour,
+    string OfficialBasis,
+    DateOnly LastChecked);

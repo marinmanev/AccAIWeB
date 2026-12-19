@@ -29,9 +29,9 @@
         {
             <details>
                 <summary>SAF-T: собственост и група</summary>
-                <p class="muted small">Попълнете според действителната структура на собственост и описанието на полетата в техническата документация на НАП за SAF-T. AccAI не попълва фирмата като собственик на група.</p>
+                <p class="muted small">Попълнете според действителната структура на собственост и описанието на полетата в техническата документация на НАП за SAF-T. AccAI не попълва фирмата като собственик на група и не предлага код по подразбиране. Статус на въпроса: NeedsNRAClarification – значенията на кодовете и кога се попълват UltimateOwner/действителните собственици не са сверени с Приложение № 2.</p>
                 <div class="form-grid">
-                    <label>Принадлежност към група (IsPartOfGroup, код 1–5)<input type="number" min="1" max="5" @bind="_c.SaftOwnershipCode" /></label>
+                    <label>IsPartOfGroup – код по Приложение № 2 на НАП (XSD 1.0.3 допуска 1–5; значенията не са заредени в AccAI)<input type="number" min="1" max="5" @bind="_c.SaftOwnershipCode" /></label>
                     <label>Крайно предприятие майка – наименование (БГ)<input @bind="_c.SaftUltimateOwnerNameBg" /></label>
                     <label>Крайно предприятие майка – ЕИК<input @bind="_c.SaftUltimateOwnerUic" /></label>
                     <label>Чуждестранно предприятие майка (кирилица)<input @bind="_c.SaftUltimateOwnerNameForeignCyrillic" /></label>

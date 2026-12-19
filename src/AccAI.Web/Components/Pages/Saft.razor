@@ -32,6 +32,15 @@ else if (!info.MatchesBuiltIn)
     private int _month = DateTime.Today.AddMonths(-1).Month, _year = DateTime.Today.AddMonths(-1).Year;
     private string? _result;
     private List<string> _errors = [];
+    private SaftMonthActivity _activity;
+
+    private static string ActivityText(SaftMonthActivity a) => a switch
+    {
+        SaftMonthActivity.HasTransactions => "В месеца има движения, но някои задължителни секции са празни (напр. няма плащане или покупка).",
+        SaftMonthActivity.NoTransactionsWithBalances => "В месеца няма счетоводни движения, но има начални/крайни салда (те са включени във файла).",
+        SaftMonthActivity.NoTransactionsNoBalances => "В месеца няма счетоводни движения и салда.",
+        _ => "Предприятието няма счетоводни движения за целия отчетен период.",
+    };
 
     protected override Task LoadAsync()
     {
@@ -49,9 +58,19 @@ else if (!info.MatchesBuiltIn)
             {
                 var missing = SaftExporter.MissingCompanyData(company);
                 if (missing.Count > 0) throw new ValidationFailedException([$"Попълнете в „Данни за фирмата“: {string.Join(", ", missing)}."]);
+                _activity = await S.Run(s => new SaftExporter(s.Db).ActivityAsync(company.Id, y, m));
                 xml = await S.Run(s => new SaftExporter(s.Db).MonthlyAsync(company.Id, y, m));
                 _errors = SaftExporter.Validate(xml);
             })) return;
+        if (SaftOpenQuestions.Assess(_activity, _errors) == SaftFileStatus.NeedsNRAClarification)
+        {
+            var q = SaftOpenQuestions.EmptyMonth;
+            _result = $"Файлът НЕ е изтеглен. Статус: NeedsNRAClarification ({q.Code}).\n" +
+                      $"{ActivityText(_activity)} Схемата на НАП изисква поне един запис в празните секции, а AccAI не създава фиктивни операции или документи.\n" +
+                      "Липсата на дейност не освобождава автоматично от задължението за подаване на SAF-T. Поискайте указание от НАП за този случай.\n\n" +
+                      string.Join("\n", _errors);
+            return;
+        }
         if (_errors.Count > 0)
         {
             // An invalid file is not offered for download, so it cannot be uploaded to NAP by mistake.

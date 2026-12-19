@@ -50,6 +50,27 @@ public class SaftExporter(AccAIDbContext db)
         name.Length <= 100 && name.All(ch => ch < 128 && (char.IsLetterOrDigit(ch) || ch is '_' or '-' or '.')) &&
         name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) && name.Contains(c.Eik) && name.Contains($"{year:D4}{month:D2}");
 
+    /// <summary>Whether the month has journal entries, balances, or no activity in the whole fiscal year.</summary>
+    public async Task<SaftMonthActivity> ActivityAsync(int companyId, int year, int month)
+    {
+        var start = new DateOnly(year, month, 1);
+        var end = start.AddMonths(1).AddDays(-1);
+        if (await db.JournalEntries.AnyAsync(e => e.CompanyId == companyId && e.Date >= start && e.Date <= end))
+            return SaftMonthActivity.HasTransactions;
+        // Balances: any account whose lines up to the end of the month do not net to zero.
+        var balances = await (from l in db.JournalLines.AsNoTracking()
+                              join e in db.JournalEntries on l.JournalEntryId equals e.Id
+                              where e.CompanyId == companyId && e.Date <= end
+                              select new { l.AccountId, l.Debit, l.Credit }).ToListAsync();
+        if (balances.GroupBy(b => b.AccountId).Any(g => g.Sum(x => x.Debit) != g.Sum(x => x.Credit)))
+            return SaftMonthActivity.NoTransactionsWithBalances;
+        var yearStart = new DateOnly(year, 1, 1);
+        var yearEnd = new DateOnly(year, 12, 31);
+        return await db.JournalEntries.AnyAsync(e => e.CompanyId == companyId && e.Date >= yearStart && e.Date <= yearEnd)
+            ? SaftMonthActivity.NoTransactionsNoBalances
+            : SaftMonthActivity.NoActivityWholePeriod;
+    }
+
     public async Task<byte[]> MonthlyAsync(int companyId, int year, int month, DateOnly? created = null)
     {
         var company = await db.Companies.AsNoTracking().SingleAsync(c => c.Id == companyId);

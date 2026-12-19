@@ -37,6 +37,98 @@ public class SaftTests
         Assert.Equal("80.90", account411.Element(N + "ClosingDebitBalance")!.Value); // 130.90 invoiced - 50 paid
     }
 
+    private static async Task<(SaftMonthActivity Activity, byte[] Xml, List<string> Errors)> MonthAsync(TestDb t, int month)
+    {
+        var exporter = new SaftExporter(t.Db);
+        var activity = await exporter.ActivityAsync(t.Company.Id, 2026, month);
+        var xml = await new SaftExporter(t.Db).MonthlyAsync(t.Company.Id, 2026, month, new DateOnly(2026, 12, 19));
+        return (activity, xml, SaftExporter.Validate(xml));
+    }
+
+    private static void AssertNotPadded(byte[] xml)
+    {
+        var doc = XDocument.Load(new MemoryStream(xml));
+        // No invented transactions, invoices or payments.
+        Assert.Empty(doc.Descendants(N + "Transaction"));
+        Assert.Empty(doc.Descendants(N + "Invoice"));
+        Assert.Empty(doc.Descendants(N + "Payment"));
+        Assert.Equal("0", doc.Root!.Element(N + "GeneralLedgerEntries")!.Element(N + "NumberOfEntries")!.Value);
+    }
+
+    [Fact]
+    public async Task Month_without_transactions_but_with_balances_needs_nra_clarification_and_keeps_the_balances()
+    {
+        await using var t = await ReadyCompanyAsync();
+        SetOwnership(t.Company);
+        await t.Db.SaveChangesAsync();
+        await AddMonthAsync(t);
+        var (activity, xml, errors) = await MonthAsync(t, 4);
+        Assert.Equal(SaftMonthActivity.NoTransactionsWithBalances, activity);
+        Assert.NotEmpty(errors);
+        Assert.Equal(SaftFileStatus.NeedsNRAClarification, SaftOpenQuestions.Assess(activity, errors));
+        AssertNotPadded(xml);
+        // Opening and closing balances are still reported from the earlier month.
+        var doc = XDocument.Load(new MemoryStream(xml));
+        var a411 = doc.Descendants(N + "Account").Single(a => a.Element(N + "AccountID")!.Value == "411");
+        Assert.Equal("80.90", a411.Element(N + "OpeningDebitBalance")!.Value);
+        Assert.Equal("80.90", a411.Element(N + "ClosingDebitBalance")!.Value);
+    }
+
+    [Fact]
+    public async Task Month_without_transactions_or_balances_in_an_active_year_needs_nra_clarification()
+    {
+        await using var t = await ReadyCompanyAsync();
+        SetOwnership(t.Company);
+        await t.Db.SaveChangesAsync();
+        await AddMonthAsync(t);
+        var (activity, xml, errors) = await MonthAsync(t, 2);
+        Assert.Equal(SaftMonthActivity.NoTransactionsNoBalances, activity);
+        Assert.Equal(SaftFileStatus.NeedsNRAClarification, SaftOpenQuestions.Assess(activity, errors));
+        AssertNotPadded(xml);
+    }
+
+    [Fact]
+    public async Task Company_without_activity_for_the_whole_period_is_not_treated_as_exempt()
+    {
+        await using var t = await ReadyCompanyAsync();
+        SetOwnership(t.Company);
+        await t.Db.SaveChangesAsync();
+        var (activity, xml, errors) = await MonthAsync(t, 5);
+        Assert.Equal(SaftMonthActivity.NoActivityWholePeriod, activity);
+        Assert.Equal(SaftFileStatus.NeedsNRAClarification, SaftOpenQuestions.Assess(activity, errors));
+        AssertNotPadded(xml);
+        Assert.Contains("не се приема за освобождаване", SaftOpenQuestions.EmptyMonth.Behaviour);
+        Assert.All(SaftOpenQuestions.All, q => Assert.Equal(AccAI.Core.RegulatoryQuestionStatus.NeedsNRAClarification, q.Status));
+    }
+
+    [Fact]
+    public async Task Month_with_a_sale_but_no_payment_or_purchase_needs_nra_clarification_not_padding()
+    {
+        await using var t = await ReadyCompanyAsync();
+        SetOwnership(t.Company);
+        await t.Db.SaveChangesAsync();
+        var customer = await t.AddContactAsync();
+        var sale = new Document
+        {
+            CompanyId = t.Company.Id, Direction = DocumentDirection.Sale, Type = DocumentType.Invoice, IssueDate = Day, TaxEventDate = Day,
+            ContactId = customer.Id,
+            Lines = { new DocumentLine { Description = "Услуга", Quantity = 1, UnitPrice = 50m, VatRate = 20, AccountId = (await t.Acc("703")).Id } },
+        };
+        await t.Documents.SaveDraftAsync(sale);
+        await t.Documents.PostAsync(sale.Id);
+        var (activity, xml, errors) = await MonthAsync(t, 3);
+        Assert.Equal(SaftMonthActivity.HasTransactions, activity);
+        // The schema needs at least one Payment and one purchase Invoice; nothing is invented to satisfy it.
+        Assert.Equal(errors.Count, SaftOpenQuestions.EmptySectionErrors(errors).Count);
+        Assert.Contains(errors, e => e.Contains("'Payments'"));
+        Assert.Equal(SaftFileStatus.NeedsNRAClarification, SaftOpenQuestions.Assess(activity, errors));
+        var doc = XDocument.Load(new MemoryStream(xml));
+        Assert.Empty(doc.Descendants(N + "Payment"));
+        Assert.Single(doc.Descendants(N + "Invoice"));
+        // A real data error is not hidden behind the clarification status.
+        Assert.Equal(SaftFileStatus.Invalid, SaftOpenQuestions.Assess(activity, errors.Append("Ред 1: The 'IsPartOfGroup' element is invalid").ToList()));
+    }
+
     /// <summary>A sale, a purchase and a payment in March 2026, so every list the schema requires has at least one entry.</summary>
     private static async Task<Document> AddMonthAsync(TestDb t)
     {
