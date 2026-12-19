@@ -100,7 +100,9 @@ builder.Services.AddSingleton<RegulatoryAccess>();
 builder.Services.AddSingleton<RegulatoryMonitorTrigger>();
 builder.Services.AddSingleton(_ => new RetryPolicy(4, TimeSpan.FromSeconds(5)));
 builder.Services.AddSingleton<IGazetteSource>(sp => new StateGazetteClient(
-    new HttpClient { Timeout = TimeSpan.FromSeconds(sourceOptions.TimeoutSeconds) }, sourceOptions, sp.GetRequiredService<RetryPolicy>()));
+    // dv.parliament.bg is a JSF site: further result pages and the issue PDF need the session cookie of the page they come from.
+    new HttpClient(new HttpClientHandler { CookieContainer = new System.Net.CookieContainer(), UseCookies = true, AutomaticDecompression = System.Net.DecompressionMethods.All })
+    { Timeout = TimeSpan.FromSeconds(sourceOptions.TimeoutSeconds) }, sourceOptions, sp.GetRequiredService<RetryPolicy>()));
 builder.Services.AddSingleton<IRegulatoryEmailSender?>(_ => smtpOptions.IsConfigured ? new SmtpRegulatoryEmailSender(smtpOptions) : null);
 builder.Services.AddSingleton<IRegulatoryAi?>(sp =>
 {

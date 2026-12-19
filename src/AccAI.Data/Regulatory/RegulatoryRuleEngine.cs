@@ -94,7 +94,7 @@ public sealed class RegulatoryRuleEngine(AccAIDbContext db, TimeProvider? clock 
         var missing = codes.Where(c => RuleResolution.Resolve(active, c, date) is null).ToList();
         if (baseline is null && missing.Count > 0)
             throw new RegulatoryDataMissingException(
-                $"Няма потвърдени и одобрени нормативни параметри за ТРЗ за {date:MM.yyyy} г. Липсват активни правила: {string.Join(", ", missing)}. " +
+                $"Няма потвърдени осигурителни ставки и максимален осигурителен доход за {date:MM.yyyy} г. Липсват активни нормативни правила: {string.Join(", ", missing)}. " +
                 "Изчислението е спряно, за да не се използват остарели стойности; одобрете новите правила в Regulatory Intelligence Center.");
 
         var rates = baseline ?? PayrollRates.All[^1] with { ValidFrom = date, Source = "" };

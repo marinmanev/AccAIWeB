@@ -168,12 +168,25 @@ public static partial class AmendmentParser
 
     private static void ReadIdentity(string text, ParsedAct act)
     {
-        var head = text.Length > 600 ? text[..600] : text;
-        var m = Regex.Match(head, @"(?<type>ЗАКОН|ПОСТАНОВЛЕНИЕ|НАРЕДБА|УКАЗ|РЕШЕНИЕ|ПРАВИЛНИК|ИНСТРУКЦИЯ|Закон|Постановление|Наредба|Указ|Решение|Правилник)\b(?<rest>[^§]{0,400}?)(?=(?:Министерският съвет|МИНИСТЕРСКИЯТ СЪВЕТ|Член|Чл\.|§|Глава|\bРАЗДЕЛ|$))");
+        // A law in the Gazette opens with the President's decree ("УКАЗ № N … Да се обнародва … Законът за …, приет от …
+        // Народно събрание …"); the act itself starts at the next "ЗАКОН" in capitals, which is where its identity is read.
+        var from = 0;
+        var decree = Regex.Match(text.Length > 3000 ? text[..3000] : text, @"Да\s+се\s+обнародва");
+        if (decree.Success && Regex.Match(text[decree.Index..], @"\b(ЗАКОН|КОДЕКС|РЕШЕНИЕ|ДЕКЛАРАЦИЯ|РАТИФИКАЦИЯ)\b") is { Success: true } act0)
+            from = decree.Index + act0.Index;
+        var rest0 = text[from..];
+        var head = rest0.Length > 600 ? rest0[..600] : rest0;
+        // The list of earlier amendments "(обн., ДВ, бр. …)" follows the title and can be longer than the title window.
+        var cut = head.IndexOf("(обн.", StringComparison.Ordinal);
+        if (cut > 0) head = head[..cut];
+        var m = Regex.Match(head, @"(?<type>ЗАКОН|КОДЕКС|ПОСТАНОВЛЕНИЕ|НАРЕДБА|УКАЗ|РЕШЕНИЕ|ПРАВИЛНИК|ИНСТРУКЦИЯ|Закон|Постановление|Наредба|Указ|Решение|Правилник)\b(?<rest>[^§]{0,400}?)(?=(?:Министерският съвет|МИНИСТЕРСКИЯТ СЪВЕТ|Член|Чл\.|§|Глава|\bРАЗДЕЛ|$))");
         if (!m.Success) return;
         var type = m.Groups["type"].Value;
         act.ActType = char.ToUpper(type[0]) + type[1..].ToLowerInvariant();
-        var title = (type + m.Groups["rest"].Value).Trim().TrimEnd('.', ',', ';');
+        var title = Regex.Replace(type + m.Groups["rest"].Value, @"\s+", " ");
+        var promulgated = title.IndexOf("(обн.", StringComparison.Ordinal);
+        if (promulgated > 0) title = title[..promulgated];
+        title = title.Trim().TrimEnd('.', ',', ';');
         act.Title = title.Length > 300 ? title[..300] : title;
     }
 
@@ -227,6 +240,12 @@ public static partial class AmendmentParser
                 finding.Value = value;
                 finding.Unit = unit;
                 finding.EffectiveDate = act.EffectiveDate;
+                // The provision that states the value: "Член единствен", "Чл. 1" or the § of an amending act.
+                var head = text[..m.Index];
+                var art = Regex.Matches(head, @"(?:Член|Чл\.)\s+(единствен|\d+[а-я]?)").LastOrDefault();
+                if (art is not null) finding.Article = art.Groups[1].Value;
+                var sec = Regex.Matches(head, @"§\s*(\d+[а-я]?)\.\s").LastOrDefault();
+                if (sec is not null && (art is null || sec.Index > art.Index)) finding.Section = "§ " + sec.Groups[1].Value;
                 act.Findings.Add(finding);
             }
         }

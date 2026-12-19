@@ -64,7 +64,7 @@ public static class RegulatoryAreaMap
     private static readonly (RegulatoryArea Area, string[] Keys)[] Keywords =
     [
         (RegulatoryArea.CorporateIncomeTax, ["корпоративното подоходно облагане", "зкпо"]),
-        (RegulatoryArea.Vat, ["данък върху добавената стойност", "зддс", "ддс"]),
+        (RegulatoryArea.Vat, ["върху добавената стойност", "зддс", "ддс"]),
         (RegulatoryArea.Accounting, ["закона за счетоводството", "закон за счетоводството", "счетоводни стандарти"]),
         (RegulatoryArea.SocialSecurityCode, ["кодекса за социалното осигуряване", "кодекс за социалното осигуряване"]),
         (RegulatoryArea.LabourCode, ["кодекса на труда", "кодекс на труда"]),
