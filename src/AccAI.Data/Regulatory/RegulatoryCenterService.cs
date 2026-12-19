@@ -210,6 +210,27 @@ public sealed class RegulatoryCenterService(
         return await new RegulatoryRuleEngine(db, _clock).ApproveAsync(ruleId, approver, activationDate, reviewerConfirmedSource, ct);
     }
 
+    /// <summary>Shipped nomenclature and normative-table datasets with their approval (registers new files first).</summary>
+    public async Task<List<AccAI.Core.Nomenclatures.NomenclatureDataset>> NomenclaturesAsync(string actor, CancellationToken ct = default)
+    {
+        await using var db = createDb(actor);
+        var service = new NomenclatureService(db, _clock);
+        await service.SyncAsync(ct);
+        return await service.ListAsync(ct);
+    }
+
+    public async Task ApproveNomenclatureAsync(int id, string approver, bool confirmedOriginalHash, CancellationToken ct = default)
+    {
+        await using var db = createDb(approver);
+        await new NomenclatureService(db, _clock).ApproveAsync(id, approver, confirmedOriginalHash, ct);
+    }
+
+    public async Task RejectNomenclatureAsync(int id, string actor, string reason, CancellationToken ct = default)
+    {
+        await using var db = createDb(actor);
+        await new NomenclatureService(db, _clock).RejectAsync(id, actor, reason, ct);
+    }
+
     public async Task RejectRuleAsync(int ruleId, string actor, string reason, CancellationToken ct = default)
     {
         await using var db = createDb(actor);

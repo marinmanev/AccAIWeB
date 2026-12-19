@@ -22,9 +22,6 @@ public sealed class TestDb : IAsyncDisposable
     public ContactService Contacts { get; }
     public AccountService Accounts { get; }
 
-    /// <summary>МОД entered by hand for months without a verified table (equal to the 2026 minimum wage, a safe lower bound).</summary>
-    public const decimal ManualMinimumInsurableIncome = 620.20m;
-    public const string ManualMinimumInsurableIncomeSource = "Въведено ръчно за теста: приложение № 1 към ЗБДОО 2026, КИД 69.20, група 2";
 
     public static string? PostgresServer => Environment.GetEnvironmentVariable("ACCAI_TEST_POSTGRES");
 
@@ -61,6 +58,8 @@ public sealed class TestDb : IAsyncDisposable
             Eik = "121684727",
             IsVatRegistered = vatRegistered,
             VatNumber = vatRegistered ? "BG121684727" : null,
+            // КИД-2025 69.20; row 70 of the ЗБДОО appendices is filled in automatically as the only row for it.
+            ActivityCode = Nomenclatures.PayrollFixtures.Activity,
         }, 2026);
         return t;
     }

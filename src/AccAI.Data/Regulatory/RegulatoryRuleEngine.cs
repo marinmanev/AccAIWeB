@@ -19,11 +19,12 @@ public sealed record UsedRule(string Code, int? RuleId, int? Version, decimal Va
 public sealed record ResolvedPayrollRates(PayrollRates Rates, MinimumWage MinimumWage, IReadOnlyList<UsedRule> Used)
 {
     /// <summary>What the payroll run stores: period, versions, values and source ids.</summary>
-    public string ToBasisJson(int year, int month) => JsonSerializer.Serialize(new
+    public string ToBasisJson(int year, int month, object? nomenclature = null) => JsonSerializer.Serialize(new
     {
         period = $"{year:D4}-{month:D2}",
         calculatedAtUtc = DateTime.UtcNow,
         rules = Used.Select(u => new { code = u.Code, ruleId = u.RuleId, version = u.Version, value = u.Value, unit = u.Unit, source = u.Source, sourceHash = u.SourceHash }),
+        nomenclature,
     }, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
 }
 

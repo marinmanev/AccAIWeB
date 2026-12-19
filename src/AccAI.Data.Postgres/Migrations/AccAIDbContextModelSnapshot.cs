@@ -159,6 +159,21 @@ namespace AccAI.Data.Postgres.Migrations
                     b.Property<decimal>("AccidentRate")
                         .HasColumnType("numeric");
 
+                    b.Property<bool>("AccidentRateIsManual")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("AccidentRateManualAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("AccidentRateManualBasis")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AccidentRateManualBy")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AccidentRateManualReason")
+                        .HasColumnType("text");
+
                     b.Property<string>("ActivityCode")
                         .IsRequired()
                         .HasColumnType("text");
@@ -545,8 +560,32 @@ namespace AccAI.Data.Postgres.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int>("MinimumIncomePersonnel")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("MinimumInsurableIncomeActivityCode")
+                        .HasColumnType("text");
+
+                    b.Property<string>("MinimumInsurableIncomeAppendix")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("MinimumInsurableIncomeEnteredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("MinimumInsurableIncomeEnteredBy")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("MinimumInsurableIncomeGroup")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("MinimumInsurableIncomeLaw")
+                        .HasColumnType("text");
+
                     b.Property<decimal?>("MinimumInsurableIncomeOverride")
                         .HasColumnType("numeric");
+
+                    b.Property<int?>("MinimumInsurableIncomeRow")
+                        .HasColumnType("integer");
 
                     b.Property<string>("MinimumInsurableIncomeSource")
                         .HasColumnType("text");
@@ -999,6 +1038,18 @@ namespace AccAI.Data.Postgres.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<decimal?>("AccidentRate")
+                        .HasColumnType("numeric");
+
+                    b.Property<bool>("AccidentRateManual")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("AccidentRateSource")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ActivityCode")
+                        .HasColumnType("text");
+
                     b.Property<decimal>("BasePay")
                         .HasColumnType("numeric");
 
@@ -1068,13 +1119,31 @@ namespace AccAI.Data.Postgres.Migrations
                     b.Property<int>("MaternityDays")
                         .HasColumnType("integer");
 
+                    b.Property<decimal?>("MinimumInsurableIncome")
+                        .HasColumnType("numeric");
+
+                    b.Property<bool>("MinimumInsurableIncomeManual")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("MinimumInsurableIncomeRow")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("MinimumInsurableIncomeSource")
+                        .HasColumnType("text");
+
                     b.Property<decimal>("Net")
                         .HasColumnType("numeric");
+
+                    b.Property<string>("NkpdCode")
+                        .HasColumnType("text");
 
                     b.Property<int>("PaidLeaveDays")
                         .HasColumnType("integer");
 
                     b.Property<int>("PayrollRunId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("QualificationGroup")
                         .HasColumnType("integer");
 
                     b.Property<int>("SickDaysEmployer")
@@ -1565,6 +1634,82 @@ namespace AccAI.Data.Postgres.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Warehouses");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Nomenclatures.NomenclatureDataset", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ApprovedBy")
+                        .HasColumnType("text");
+
+                    b.Property<string>("DatasetSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateOnly>("ImportedAt")
+                        .HasColumnType("date");
+
+                    b.Property<int>("ItemCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("OriginalFileName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("OriginalSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime>("RegisteredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ResourceName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("SourceUrl")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("StatusReason")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly>("ValidFrom")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("ValidTo")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DatasetSha256")
+                        .IsUnique();
+
+                    b.HasIndex("Kind", "Status");
+
+                    b.ToTable("NomenclatureDatasets");
                 });
 
             modelBuilder.Entity("AccAI.Core.Regulatory.GazetteIssue", b =>

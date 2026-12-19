@@ -43,6 +43,10 @@ const problems = [];
     await page.getByLabel('ДДС номер').fill('BG121684727');
     await page.getByLabel('Лице, подаващо справките по ЗДДС: ЕГН').fill('7501020018');
     await page.getByLabel('Лице, подаващо справките по ЗДДС: име').fill('Тест Тестов');
+    // Main activity from the official КИД-2025: only a listed class can be picked.
+    await page.getByLabel('Търсене в КИД-2025').fill('69.20');
+    await page.click('.picker-results button:has-text("69.20")');
+    await page.waitForSelector('.modal .picked >> text=69.20');
     await page.click('.modal button:has-text("Създай")');
     await page.waitForSelector('.modal', { state: 'detached' });
     await page.waitForSelector('select >> text=Алфа ООД', { state: 'attached' }).catch(() => {});
@@ -138,6 +142,35 @@ const problems = [];
     await page.click('a[href="/payroll"]');
     const text = await page.locator('[data-testid=payroll-normative]').innerText();
     if (!text.includes('ДВ')) throw new Error('no source: ' + text);
+    await blazorError();
+  });
+  await step('payroll with official КИД, НКПД, МОД and ТЗПБ', async () => {
+    await page.click('button:has-text("Служители")');
+    await page.click('button:has-text("Нов служител")');
+    await page.locator('.modal').getByLabel('Име', { exact: true }).fill('Мария');
+    await page.locator('.modal').getByLabel('Презиме', { exact: true }).fill('Петрова');
+    await page.locator('.modal').getByLabel('Фамилия', { exact: true }).fill('Георгиева');
+    await page.locator('.modal').getByLabel('ЕГН', { exact: true }).fill('7501020018');
+    await page.getByLabel('Търсене в НКПД-2011').fill('2411 6004');
+    await page.click('.picker-results button:has-text("24116004")');
+    await page.locator('.modal').getByLabel('Основна заплата за 8 ч. (бруто)', { exact: true }).fill('2000');
+    await page.locator('.modal').getByLabel('Дата на постъпване', { exact: true }).fill('2026-01-01');
+    await page.click('.modal button:has-text("Запиши")');
+    await page.waitForSelector('.modal', { state: 'detached' });
+    await page.waitForSelector('td >> text=24116004');
+    await page.click('button:has-text("Ведомост")');
+    // An explicit period covered by the imported ЗБДОО 2026 (2027 is refused until its budget law is promulgated).
+    await page.getByLabel('Година', { exact: true }).fill('2026');
+    await page.getByLabel('Година', { exact: true }).blur();
+    await page.locator('label:has-text("Месец") select').first().selectOption('9');
+    await page.waitForTimeout(500);
+    await page.click('button:has-text("Изчисли")');
+    await page.waitForSelector('text=Използвани КИД, НКПД, МОД и ТЗПБ');
+    await page.click('summary:has-text("Използвани КИД, НКПД, МОД и ТЗПБ")');
+    const table = page.locator('[data-testid=payroll-nomenclature] table');
+    await table.waitFor();
+    const basis = await table.innerText();
+    for (const want of ['69.20', '24116004', 'Приложение № 1А', 'Приложение № 2А']) if (!basis.includes(want)) throw new Error(`no ${want}: ${basis}`);
     await blazorError();
   });
   await step('vat art. 97g deadline', async () => {

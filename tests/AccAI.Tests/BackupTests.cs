@@ -23,7 +23,7 @@ public sealed class BackupTests : IDisposable
 
     private static async Task<int> AddCompanyAsync(AccAIDbContext db, string name, string eik, bool withData)
     {
-        var company = await new CompanyService(db).CreateAsync(new Company { Name = name, Eik = eik, IsVatRegistered = true, VatNumber = "BG" + eik, AccidentRate = 0.4m }, 2026);
+        var company = await new CompanyService(db).CreateAsync(new Company { Name = name, Eik = eik, IsVatRegistered = true, VatNumber = "BG" + eik, ActivityCode = Nomenclatures.PayrollFixtures.Activity }, 2026);
         if (!withData) return company.Id;
 
         var ledger = new LedgerService(db);
@@ -52,7 +52,7 @@ public sealed class BackupTests : IDisposable
         {
             CompanyId = company.Id, FirstName = "Иван", MiddleName = "Петров", LastName = "Иванов", Egn = "7501020018", Position = "Счетоводител",
             StartDate = new DateOnly(2025, 1, 1), BaseSalary = 2000m,
-            MinimumInsurableIncomeOverride = TestDb.ManualMinimumInsurableIncome, MinimumInsurableIncomeSource = TestDb.ManualMinimumInsurableIncomeSource,
+            NkpdCode = Nomenclatures.PayrollFixtures.Accountant,
         });
         var run = await payroll.CalculateAsync(company.Id, 2026, 3);
         await payroll.PostAsync(run.Id);
@@ -225,7 +225,8 @@ public sealed class BackupTests : IDisposable
 
         var backup = DataTransfer.ClearAll(main);
         var empty = Counts(main);
-        Assert.All(empty, kv => Assert.True(kv.Value == 0, kv.Key));
+        // Company data is gone; the server's regulatory data (rule history, approved nomenclature versions, the journal) stays.
+        Assert.All(empty.Where(kv => !DataTransfer.RegulatoryTables.Contains(kv.Key)), kv => Assert.True(kv.Value == 0, kv.Key));
         await using (var db = Open(main)) Assert.NotNull(await new UserService(db).AuthenticateAsync("admin", "password1"));
         Assert.Equal(2, Counts(backup)["Companies"]);
 

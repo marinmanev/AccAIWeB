@@ -292,6 +292,49 @@ else
             </div>
             break;
 
+        case "nomenclatures":
+            <h2>Официални номенклатури и нормативни таблици</h2>
+            <p class="muted small">
+                Справочниците идват с версията на програмата и не се изтеглят при стартиране. Изчисленията използват само активна
+                версия. Нова или променена версия се активира едва след като отговорно лице сравни SHA-256 на оригиналния файл с
+                файла от официалния източник (виж docs/NOMENCLATURES.md).
+            </p>
+            @if (_nomenclatures is null)
+            {
+                <button disabled="@Busy" @onclick="LoadNomenclaturesAsync">Покажи справочниците</button>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="grid" data-testid="nomenclature-datasets">
+                        <thead><tr><th>Вид</th><th>Версия</th><th>В сила</th><th class="num">Записи</th><th>Оригинал и SHA-256</th><th>Статус</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var n in _nomenclatures)
+                            {
+                                <tr>
+                                    <td>@n.Kind</td>
+                                    <td>@n.Version</td>
+                                    <td>@Date(n.ValidFrom) – @(n.ValidTo is { } to ? Date(to) : "без крайна дата")</td>
+                                    <td class="num">@n.ItemCount</td>
+                                    <td class="small"><a href="@n.SourceUrl" target="_blank" rel="noopener">@n.OriginalFileName</a><br /><code>@n.OriginalSha256</code></td>
+                                    <td>@NomenclatureStatusText(n.Status) @if (n.ApprovedBy is { } by) { <div class="small muted">@by, @n.ApprovedAt?.ToLocalTime().ToString("dd.MM.yyyy")</div> }
+                                        @if (n.StatusReason is { } why) { <div class="small muted">@why</div> }</td>
+                                    <td>
+                                        @if (n.Status == AccAI.Core.Nomenclatures.NomenclatureDatasetStatus.PendingApproval)
+                                        {
+                                            <label class="small"><input type="checkbox" checked="@_confirmed.GetValueOrDefault(-100000 - n.Id)" @onchange="e => _confirmed[-100000 - n.Id] = (bool)e.Value!" /> Сверих SHA-256 с официалния файл</label>
+                                            <button disabled="@Busy" @onclick="() => ApproveNomenclatureAsync(n.Id)">Одобри</button>
+                                            <label class="small">Причина<input value="@_reason.GetValueOrDefault(-100000 - n.Id)" @onchange="e => _reason[-100000 - n.Id] = (string?)e.Value ?? string.Empty" /></label>
+                                            <button class="link" disabled="@Busy" @onclick="() => RejectNomenclatureAsync(n.Id)">Отхвърли</button>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            break;
         case "runs":
             @foreach (var r in _d.Runs)
             {
@@ -325,7 +368,7 @@ else
     private static readonly (string, string)[] Tabs =
     [
         ("dashboard", "Известия"), ("proposals", "Предложения"), ("documents", "Документи и анализи"),
-        ("rules", "Нормативни правила"), ("sources", "Източници и ръчно добавяне"), ("history", "История и одит"), ("runs", "Проверки"),
+        ("rules", "Нормативни правила"), ("nomenclatures", "Номенклатури"), ("sources", "Източници и ръчно добавяне"), ("history", "История и одит"), ("runs", "Проверки"),
     ];
 
     private RegulatoryDashboard? _d;
@@ -367,6 +410,35 @@ else
 
     protected override bool NeedsCompany => false;
     private string Me => S.User!.UserName;
+    private List<AccAI.Core.Nomenclatures.NomenclatureDataset>? _nomenclatures;
+
+    private async Task LoadNomenclaturesAsync()
+    {
+        if (!Access.IsAdministrator(S.User?.UserName)) return;
+        await TryAsync(async () => _nomenclatures = await Center.NomenclaturesAsync(Me), "");
+    }
+
+    private async Task ApproveNomenclatureAsync(int id)
+    {
+        if (!Access.IsAdministrator(S.User?.UserName)) return;
+        if (await TryAsync(() => Center.ApproveNomenclatureAsync(id, Me, _confirmed.GetValueOrDefault(-100000 - id)), "Справочникът е одобрен."))
+            _nomenclatures = await Center.NomenclaturesAsync(Me);
+    }
+
+    private async Task RejectNomenclatureAsync(int id)
+    {
+        if (!Access.IsAdministrator(S.User?.UserName)) return;
+        if (await TryAsync(() => Center.RejectNomenclatureAsync(id, Me, _reason.GetValueOrDefault(-100000 - id) ?? ""), "Справочникът е отхвърлен."))
+            _nomenclatures = await Center.NomenclaturesAsync(Me);
+    }
+
+    private static string NomenclatureStatusText(AccAI.Core.Nomenclatures.NomenclatureDatasetStatus s) => s switch
+    {
+        AccAI.Core.Nomenclatures.NomenclatureDatasetStatus.Active => "Активен",
+        AccAI.Core.Nomenclatures.NomenclatureDatasetStatus.PendingApproval => "Чака одобрение",
+        AccAI.Core.Nomenclatures.NomenclatureDatasetStatus.Rejected => "Отхвърлен",
+        _ => "невалиден статус",
+    };
 
     protected override async Task LoadAsync()
     {

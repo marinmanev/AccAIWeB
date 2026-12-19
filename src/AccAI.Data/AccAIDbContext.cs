@@ -72,6 +72,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     public DbSet<RegulatoryNotification> RegulatoryNotifications => Set<RegulatoryNotification>();
     public DbSet<RegulatoryJournalEntry> RegulatoryJournal => Set<RegulatoryJournalEntry>();
     public DbSet<RegulatorySourceState> RegulatorySourceStates => Set<RegulatorySourceState>();
+    public DbSet<AccAI.Core.Nomenclatures.NomenclatureDataset> NomenclatureDatasets => Set<AccAI.Core.Nomenclatures.NomenclatureDataset>();
 
     public string CurrentUserName => _user.UserName;
 

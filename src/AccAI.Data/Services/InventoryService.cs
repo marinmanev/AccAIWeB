@@ -37,6 +37,7 @@ public class InventoryService(AccAIDbContext db)
         var errors = new List<string>();
         item.Code = item.Code.Trim();
         if (item.Code.Length == 0) errors.Add("Въведете код.");
+        if (!Enum.IsDefined(item.Kind)) errors.Add("Невалиден вид артикул.");
         if (string.IsNullOrWhiteSpace(item.Name)) errors.Add("Въведете наименование.");
         if (!DocumentValidator.AllowedVatRates.Contains(item.VatRate)) errors.Add("Невалидна ставка ДДС.");
         if (await db.Items.AnyAsync(i => i.CompanyId == item.CompanyId && i.Code == item.Code && i.Id != item.Id)) errors.Add("Артикул с този код съществува.");

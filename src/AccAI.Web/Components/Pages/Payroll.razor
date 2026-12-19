@@ -2,6 +2,8 @@
 @inherits AppPage
 @using System.IO.Compression
 @using AccAI.Printing
+@using AccAI.Core.Nomenclatures
+@using AccAI.Core.Payroll
 <PageTitle>Заплати · AccAI</PageTitle>
 <h1>Заплати и персонал</h1>
 <Errors List="ErrorList" Notice="@Notice" />
@@ -52,6 +54,27 @@
         </table>
     </div>
     @if (!posted && S.CanEdit && _run != null) { <p class="muted small">След промяна на бонус натиснете „Изчисли“ отново.</p> }
+    @if (_run is { Payslips.Count: > 0 })
+    {
+        @foreach (var w in PayrollService.BasisWarnings(_run)) { <div class="alert warn small">@w</div> }
+        <details data-testid="payroll-nomenclature">
+            <summary>Използвани КИД, НКПД, МОД и ТЗПБ</summary>
+            <div class="table-wrap">
+                <table class="grid">
+                    <thead><tr><th>Служител</th><th>КИД</th><th>НКПД</th><th class="num">Група</th><th class="num">МОД (8 ч.)</th><th class="num">ТЗПБ %</th><th>Източник</th></tr></thead>
+                    <tbody>
+                        @foreach (var x in _run.Payslips.OrderBy(p => p.Employee?.LastName))
+                        {
+                            <tr><td>@x.Employee?.FullName</td><td>@x.ActivityCode</td><td>@x.NkpdCode</td><td class="num">@x.QualificationGroup</td>
+                                <td class="num">@(x.MinimumInsurableIncome is { } m ? Money(m) : "—") @if (x.MinimumInsurableIncomeManual) { <span class="badge warn">ръчно</span> }</td>
+                                <td class="num">@(x.AccidentRate?.ToString("0.0#") ?? "—") @if (x.AccidentRateManual) { <span class="badge warn">ръчно</span> }</td>
+                                <td class="normative-source">@x.MinimumInsurableIncomeSource<br />@x.AccidentRateSource</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    }
     @if (_preliminary is { } pre && pre.Year == _year && pre.Month == _month)
     {
         <section class="card" style="margin-top:16px" data-testid="payroll-preliminary">
@@ -90,12 +113,12 @@ else if (_tab == 1)
     }
     <div class="table-wrap">
         <table class="grid">
-            <thead><tr><th>Име</th><th>ЕГН</th><th>Длъжност</th><th>От</th><th>До</th><th class="num">Заплата при 8 ч.</th></tr></thead>
+            <thead><tr><th>Име</th><th>ЕГН</th><th>Длъжност</th><th>НКПД</th><th>От</th><th>До</th><th class="num">Заплата при 8 ч.</th></tr></thead>
             <tbody>
                 @foreach (var e in _employees)
                 {
                     <tr class="clickable @(e == _selectedEmployee ? "selected" : "")" @onclick="() => _selectedEmployee = e" @ondblclick="() => { if (S.CanEdit) _employee = CopyEmployee(e); }">
-                        <td>@e.FullName</td><td>@e.Egn</td><td>@e.Position</td><td>@Date(e.StartDate)</td><td>@Date(e.EndDate)</td><td class="num">@Money(e.BaseSalary)</td></tr>
+                        <td>@e.FullName</td><td>@e.Egn</td><td>@e.Position</td><td>@e.NkpdCode</td><td>@Date(e.StartDate)</td><td>@Date(e.EndDate)</td><td class="num">@Money(e.BaseSalary)</td></tr>
                 }
             </tbody>
         </table>
@@ -194,8 +217,11 @@ else
                 <label>Трудов договор №<input @bind="_employee.ContractNumber" /></label>
                 <label class="span2">Адрес<input @bind="_employee.Address" /></label>
                 <span></span>
-                <label>Длъжност<input @bind="_employee.Position" /></label>
-                <label>Код по НКПД<input @bind="_employee.NkpdCode" maxlength="8" /></label>
+                <label class="span2">Длъжност по НКПД-2011
+                    <NomenclaturePicker Title="НКПД-2011" Source="@NomenclatureCatalog.NkpdFor(EmployeeCheckDate)" Value="@_employee.NkpdCode"
+                                        Date="EmployeeCheckDate" OnPicked="PickOccupation" Placeholder="Търсене по код (8 цифри) или наименование на длъжността" />
+                </label>
+                <label>Длъжност по договора<input @bind="_employee.Position" /></label>
                 <label>Основна заплата за 8 ч. (бруто)<input type="number" step="0.01" @bind="_employee.BaseSalary" /></label>
                 <label>Дата на постъпване<input type="date" @bind="_employee.StartDate" /></label>
                 <label>Дата на прекратяване<input type="date" @bind="_employee.EndDate" /></label>
@@ -203,10 +229,43 @@ else
                 <label>Стаж преди (години)<input type="number" step="0.1" @bind="_employee.PriorExperienceYears" /></label>
                 <label>% за година стаж<input type="number" step="0.1" @bind="_employee.ExperiencePercentPerYear" /></label>
                 <label>Дни отпуск<input type="number" @bind="_employee.AnnualLeaveDays" /></label>
-                <label>Мин. осигурителен доход (ръчно, само без таблица)<input type="number" step="0.01" @bind="_employee.MinimumInsurableIncomeOverride" /></label>
-                <label>Източник на МОД (закон, приложение, КИД, група)<input @bind="_employee.MinimumInsurableIncomeSource" /></label>
+                <label>Категория персонал (за редове „само за ...“ в приложението към ЗБДОО)
+                    <select @bind="_employee.MinimumIncomePersonnel">
+                        @foreach (var p in Enum.GetValues<MinimumIncomePersonnel>()) { <option value="@p">@PersonnelText(p)</option> }
+                    </select>
+                </label>
             </div>
-            <p class="muted small">AccAI има проверена таблица на минималните осигурителни доходи само за 01.08–31.12.2026 г. (приложение № 1А към ЗБДОО 2026). За другите периоди въведете МОД за дейността и квалификационната група на служителя с източника; без него ведомостта не се изчислява.</p>
+            @if (S.Company is { } company)
+            {
+                var (basis, errors) = PayrollNormative.TryResolve(company, _employee, EmployeeCheckDate);
+                <section class="card" data-testid="employee-normative">
+                    @if (basis is not null)
+                    {
+                        <p>Квалификационна група <b>@basis.QualificationGroup</b> (клас @basis.QualificationGroup на НКПД) · МОД <b>@Money(basis.MinimumInsurableIncome)</b> € за пълно работно време
+                            @if (basis.MinimumInsurableIncomeManual) { <span class="badge warn">ръчно въведен</span> }
+                            · ТЗПБ <b>@basis.AccidentRate.ToString("0.0#")%</b> @if (basis.AccidentRateManual) { <span class="badge warn">ръчно изключение</span> }</p>
+                        <p class="normative-source">МОД: @basis.MinimumInsurableIncomeSource<br />ТЗПБ: @basis.AccidentRateSource<br />Към @EmployeeCheckDate.ToString("dd.MM.yyyy") г.</p>
+                        @foreach (var w in basis.Warnings) { <div class="alert warn small">@w</div> }
+                    }
+                    else
+                    {
+                        <div class="alert blocking small">Служителят не може да участва в ТРЗ изчисление към @EmployeeCheckDate.ToString("dd.MM.yyyy") г.:<ul>@foreach (var er in errors) { <li>@er</li> }</ul></div>
+                    }
+                </section>
+            }
+            <details open="@(_employee.MinimumInsurableIncomeOverride is not null)">
+                <summary>Ръчен минимален осигурителен доход (само когато няма официален ред)</summary>
+                <p class="muted small">Използва се само ако в официалната таблица за периода няма стойност за дейността и групата. Всички полета са задължителни; въвеждането се записва в одитния дневник и ведомостта показва предупреждение.</p>
+                <div class="form-grid three">
+                    <label>МОД за пълно работно време, €<input type="number" step="0.01" @bind="_employee.MinimumInsurableIncomeOverride" /></label>
+                    <label>Закон (брой на ДВ)<input @bind="_employee.MinimumInsurableIncomeLaw" /></label>
+                    <label>Приложение<input @bind="_employee.MinimumInsurableIncomeAppendix" /></label>
+                    <label>Ред<input type="number" min="1" @bind="_employee.MinimumInsurableIncomeRow" /></label>
+                    <label>КИД на реда<input @bind="_employee.MinimumInsurableIncomeActivityCode" /></label>
+                    <label>Квалификационна група<input type="number" min="1" max="9" @bind="_employee.MinimumInsurableIncomeGroup" /></label>
+                    <label class="span2">Бележка<input @bind="_employee.MinimumInsurableIncomeSource" /></label>
+                </div>
+            </details>
         </ChildContent>
         <Footer>
             <button class="primary" disabled="@Busy" @onclick="SaveEmployeeAsync">Запиши</button>
@@ -256,7 +315,38 @@ else
         HoursPerDay = e.HoursPerDay, PriorExperienceYears = e.PriorExperienceYears, ExperiencePercentPerYear = e.ExperiencePercentPerYear,
         AnnualLeaveDays = e.AnnualLeaveDays, Iban = e.Iban, Address = e.Address,
         MinimumInsurableIncomeOverride = e.MinimumInsurableIncomeOverride, MinimumInsurableIncomeSource = e.MinimumInsurableIncomeSource,
+        MinimumIncomePersonnel = e.MinimumIncomePersonnel, MinimumInsurableIncomeLaw = e.MinimumInsurableIncomeLaw,
+        MinimumInsurableIncomeAppendix = e.MinimumInsurableIncomeAppendix, MinimumInsurableIncomeRow = e.MinimumInsurableIncomeRow,
+        MinimumInsurableIncomeActivityCode = e.MinimumInsurableIncomeActivityCode, MinimumInsurableIncomeGroup = e.MinimumInsurableIncomeGroup,
     };
+
+    public static string PersonnelText(MinimumIncomePersonnel p) => p switch
+    {
+        MinimumIncomePersonnel.HealthCareStaff => "Медицинска сестра, акушерка, рехабилитатор, фелдшер, лаборант",
+        MinimumIncomePersonnel.HospitalHeadOfClinic => "Началник клиника/отделение (болници)",
+        MinimumIncomePersonnel.ProfessionalFootballer => "Професионален спортист във футболен клуб",
+        _ => "Няма специална категория",
+    };
+
+    /// <summary>The date the employee card is checked for: the selected payroll month, kept within the contract.</summary>
+    private DateOnly EmployeeCheckDate
+    {
+        get
+        {
+            var d = _year >= 2000 && _month is >= 1 and <= 12 ? new DateOnly(_year, _month, 1).AddMonths(1).AddDays(-1) : DateOnly.FromDateTime(DateTime.Today);
+            if (_employee is null) return d;
+            if (d < _employee.StartDate) d = _employee.StartDate;
+            return _employee.EndDate is { } end && d > end ? end : d;
+        }
+    }
+
+    /// <summary>Picking an occupation fills in its official name; editing the name later never changes the code.</summary>
+    private void PickOccupation(ClassificationItem? item)
+    {
+        if (_employee is null) return;
+        _employee.NkpdCode = item?.Code ?? "";
+        if (item is not null) _employee.Position = item.Name;
+    }
 
     /// <summary>Which verified normative period the selected month uses, or why it cannot be calculated.</summary>
     private string NormativeText()

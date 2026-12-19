@@ -1,3 +1,4 @@
+using AccAI.Core.Nomenclatures;
 using AccAI.Core.Regulatory;
 using Microsoft.EntityFrameworkCore;
 
@@ -24,7 +25,7 @@ internal static class RegulatoryModel
 
     public static bool IsRegulatory(object entity) => entity is RegulatoryRule or GazetteIssue or RegulatoryDocument or
         RegulatoryMonitorRun or RegulatoryAnalysis or RegulatoryFinding or RegulatoryChangeProposal or RegulatoryAffectedModule or
-        RegulatoryNotification or RegulatoryJournalEntry or RegulatorySourceState;
+        RegulatoryNotification or RegulatoryJournalEntry or RegulatorySourceState or NomenclatureDataset;
 
     public static void Configure(ModelBuilder b)
     {
@@ -71,6 +72,14 @@ internal static class RegulatoryModel
             e.HasMany(p => p.AffectedModules).WithOne().HasForeignKey(m => m.ProposalId).OnDelete(DeleteBehavior.Restrict);
         });
         b.Entity<RegulatoryNotification>().HasIndex(n => new { n.ReadAt, n.CreatedAt });
+        b.Entity<NomenclatureDataset>(e =>
+        {
+            e.HasIndex(d => d.DatasetSha256).IsUnique();
+            e.HasIndex(d => new { d.Kind, d.Status });
+            e.Property(d => d.Kind).HasMaxLength(20);
+            e.Property(d => d.DatasetSha256).HasMaxLength(64);
+            e.Property(d => d.OriginalSha256).HasMaxLength(64);
+        });
         b.Entity<RegulatoryJournalEntry>(e =>
         {
             e.HasIndex(j => j.TimestampUtc);
@@ -92,6 +101,12 @@ internal static class RegulatoryModel
             if (e.State != EntityState.Modified) continue;
             switch (e.Entity)
             {
+                case NomenclatureDataset:
+                    var dChanged = e.Properties.Where(p => p.IsModified && !Equals(p.OriginalValue, p.CurrentValue)).Select(p => p.Metadata.Name);
+                    if (dChanged.Any(n => n is not (nameof(NomenclatureDataset.Status) or nameof(NomenclatureDataset.ApprovedBy) or
+                                                    nameof(NomenclatureDataset.ApprovedAt) or nameof(NomenclatureDataset.StatusReason))))
+                        throw new InvalidOperationException("Данните за версията на справочник не се редактират; променя се само одобрението.");
+                    break;
                 case RegulatoryJournalEntry:
                     throw new InvalidOperationException("Журналът на нормативните промени не може да се променя.");
                 case RegulatoryRule:

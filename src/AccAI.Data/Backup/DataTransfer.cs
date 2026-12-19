@@ -68,7 +68,7 @@ public static class DataTransfer
     internal static readonly string[] RegulatoryTables =
     [
         "RegulatoryAffectedModules", "RegulatoryNotifications", "RegulatoryChangeProposals", "RegulatoryFindings",
-        "RegulatoryAnalyses", "RegulatoryRules", "RegulatoryDocuments", "GazetteIssues", "RegulatoryMonitorRuns", "RegulatoryJournal", "RegulatorySourceStates",
+        "RegulatoryAnalyses", "RegulatoryRules", "RegulatoryDocuments", "GazetteIssues", "RegulatoryMonitorRuns", "RegulatoryJournal", "RegulatorySourceStates", "NomenclatureDatasets",
     ];
 
     // ---------- Full backup ----------

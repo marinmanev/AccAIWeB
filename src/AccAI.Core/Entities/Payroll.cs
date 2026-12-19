@@ -10,8 +10,13 @@ public class Employee
     public string LastName { get; set; } = "";
     public string Egn { get; set; } = "";
     public string Position { get; set; } = "";
-    /// <summary>Код по НКПД (8 digits).</summary>
+    /// <summary>Код по НКПД-2011: an occupation (8 digits) kept as text so that leading zeros stay.</summary>
     public string NkpdCode { get; set; } = "";
+    /// <summary>
+    /// Personnel category for rows of Appendix 1/1A that apply only to certain staff (nurses and similar staff in human
+    /// health, heads of clinic, professional footballers). Chosen by the accountant; never derived from the position text.
+    /// </summary>
+    public MinimumIncomePersonnel MinimumIncomePersonnel { get; set; }
     public string ContractNumber { get; set; } = "";
     public DateOnly StartDate { get; set; }
     public DateOnly? EndDate { get; set; }
@@ -32,11 +37,42 @@ public class Employee
     /// State Social Security Budget Act for a period for which AccAI has no verified table. Used only when no table applies.
     /// </summary>
     public decimal? MinimumInsurableIncomeOverride { get; set; }
-    /// <summary>Where the manual МОД comes from: act, appendix, КИД row and qualification group.</summary>
+    /// <summary>Note on the manual МОД (free text, optional besides the structured fields below).</summary>
     public string? MinimumInsurableIncomeSource { get; set; }
+    /// <summary>Manual МОД: the act it is read from (e.g. „ЗБДОО за 2027 г., ДВ, бр. …“).</summary>
+    public string? MinimumInsurableIncomeLaw { get; set; }
+    /// <summary>Manual МОД: the appendix (e.g. „Приложение № 1“).</summary>
+    public string? MinimumInsurableIncomeAppendix { get; set; }
+    /// <summary>Manual МОД: the row number of the appendix.</summary>
+    public int? MinimumInsurableIncomeRow { get; set; }
+    /// <summary>Manual МОД: the КИД of the row.</summary>
+    public string? MinimumInsurableIncomeActivityCode { get; set; }
+    /// <summary>Manual МОД: the qualification group (column 1–9).</summary>
+    public int? MinimumInsurableIncomeGroup { get; set; }
+    public string? MinimumInsurableIncomeEnteredBy { get; set; }
+    public DateTime? MinimumInsurableIncomeEnteredAt { get; set; }
+
+    /// <summary>All structured fields of a manual МОД are filled in.</summary>
+    public bool HasCompleteManualMinimumInsurableIncome =>
+        MinimumInsurableIncomeOverride is > 0 && !string.IsNullOrWhiteSpace(MinimumInsurableIncomeLaw) &&
+        !string.IsNullOrWhiteSpace(MinimumInsurableIncomeAppendix) && MinimumInsurableIncomeRow is > 0 &&
+        !string.IsNullOrWhiteSpace(MinimumInsurableIncomeActivityCode) && MinimumInsurableIncomeGroup is >= 1 and <= 9;
 
     public string FullName => string.Join(" ", new[] { FirstName, MiddleName, LastName }.Where(s => !string.IsNullOrWhiteSpace(s)));
     public bool IsActiveOn(DateOnly d) => StartDate <= d && (EndDate is null || EndDate >= d);
+}
+
+/// <summary>Staff categories named in rows of Appendix 1/1A to the State Social Security Budget Act.</summary>
+public enum MinimumIncomePersonnel
+{
+    /// <summary>No special category.</summary>
+    None = 0,
+    /// <summary>Медицинска сестра, акушерка, рехабилитатор, фелдшер и лаборант (включително главните и старшите).</summary>
+    HealthCareStaff = 1,
+    /// <summary>Началник клиника/отделение в болница.</summary>
+    HospitalHeadOfClinic = 2,
+    /// <summary>Професионален спортист във футболен клуб.</summary>
+    ProfessionalFootballer = 3,
 }
 
 public enum AbsenceType
@@ -141,6 +177,24 @@ public class Payslip
     public decimal TaxableIncome { get; set; }
     public decimal IncomeTax { get; set; }
     public decimal Net { get; set; }
+
+    // Normative basis of this payslip, written at calculation time.
+    /// <summary>КИД class of the company's main activity used (e.g. 62.01).</summary>
+    public string? ActivityCode { get; set; }
+    /// <summary>НКПД occupation used.</summary>
+    public string? NkpdCode { get; set; }
+    /// <summary>Qualification group (column of Appendix 1/1A, Декларация образец 1 т. 12.1).</summary>
+    public int? QualificationGroup { get; set; }
+    /// <summary>Monthly minimum insurable income for full time before proration.</summary>
+    public decimal? MinimumInsurableIncome { get; set; }
+    /// <summary>Row of the appendix the МОД was read from; null for a manual МОД.</summary>
+    public int? MinimumInsurableIncomeRow { get; set; }
+    public bool MinimumInsurableIncomeManual { get; set; }
+    public string? MinimumInsurableIncomeSource { get; set; }
+    /// <summary>ТЗПБ rate applied (percent).</summary>
+    public decimal? AccidentRate { get; set; }
+    public bool AccidentRateManual { get; set; }
+    public string? AccidentRateSource { get; set; }
 
     public decimal EmployeeContributions => EePension + EeUpf + EeSickness + EeUnemployment + EeHealth;
     public decimal EmployerContributions => ErPension + ErUpf + ErSickness + ErUnemployment + ErAccident + ErGuarantee + ErHealth;

@@ -1,4 +1,6 @@
 @using AccAI.Data.Saft
+@using AccAI.Core.Nomenclatures
+@using AccAI.Core.Payroll
 @inherits AppPage
 
 <Modal Title="@(DialogMode == Mode.New ? "Нова фирма" : "Данни за фирмата")" OnClose="OnClose">
@@ -22,10 +24,54 @@
             <label>Лице, подаващо справките по ЗДДС: ЕГН<input @bind="_c.VatSubmitterEgn" /></label>
             <label>Лице, подаващо справките по ЗДДС: име<input @bind="_c.VatSubmitterName" /></label>
             <label class="check span2"><input type="checkbox" @bind="_c.VatSubmitterIsManager" /> Подава се от управителя (иначе от пълномощник)</label>
-            <label>Код на икономическа дейност (КИД)<input @bind="_c.ActivityCode" /></label>
-            <label>Пореден номер на основната дейност (2 цифри, обр. 1)<input @bind="_c.MainActivityNumber" maxlength="2" /></label>
-            <label>Вноска за ТЗПБ, %<input type="number" step="0.1" @bind="_c.AccidentRate" /></label>
         </div>
+        <fieldset class="activity">
+            <legend>Основна икономическа дейност (КИД-2025) и ТЗПБ</legend>
+            <NomenclaturePicker Title="КИД-2025" Source="@NomenclatureCatalog.KidFor(_today)" Value="@NomenclatureCatalog.KidClassCode(_c.ActivityCode)"
+                                Date="_today" OnPicked="PickActivity" Placeholder="Търсене по код (напр. 62.01) или наименование" />
+            @if (_activity is not null && _modTable is not null)
+            {
+                var rows = _modTable.RowsForActivity(_activity.Code);
+                <label>Пореден номер на основната икономическа дейност (обр. 1, т. 12.3 – ред от @_modTable.Info.Appendix)
+                    <select @bind="_c.MainActivityNumber">
+                        <option value="">– изберете –</option>
+                        @foreach (var r in rows) { <option value="@r.Row">@r.Row – @r.Name</option> }
+                        @foreach (var r in _modTable.Rows.Where(r => r.Selectors.Any(x => x.Include.Length == 0))) { <option value="@r.Row">@r.Row – @r.Name (само за него)</option> }
+                    </select>
+                </label>
+            }
+            @if (_activity is not null && _rateTable?.Resolve(_activity.Code) is { } tz)
+            {
+                @if (tz.Success)
+                {
+                    <p>ТЗПБ по закона: <b>@tz.Rate!.Value.ToString("0.0#")%</b> – раздел @tz.Row!.Code „@tz.Row.Name“
+                        <span class="normative-source">(@_rateTable.Info.Appendix към @_rateTable.Info.Article, @_rateTable.Info.Law, @_rateTable.Info.Gazette, период @_rateTable.Info.Period)</span></p>
+                    @if (NomenclatureCatalog.AccidentRateTables.Where(t => t != _rateTable && t.Info.ValidFrom > _rateTable.Info.ValidTo).Select(t => (t, r: t.Resolve(_activity.Code))).FirstOrDefault(x => x.r.Success && x.r.Rate != tz.Rate) is { t: not null } next)
+                    {
+                        <p class="muted small">От @next.t.Info.ValidFrom.ToString("dd.MM.yyyy") г. (@next.t.Info.Appendix): @next.r.Rate!.Value.ToString("0.0#")%.</p>
+                    }
+                }
+                else { <div class="alert blocking small">@tz.Error</div> }
+            }
+            else if (_activity is not null) { <div class="alert blocking small">Няма заредена таблица на вноските за ТЗПБ за @_today.ToString("dd.MM.yyyy") г.</div> }
+            @if (DialogMode == Mode.Edit)
+            {
+                <label class="check"><input type="checkbox" @bind="_c.AccidentRateIsManual" /> Ръчно изключение за ТЗПБ (само с основание; записва се в одитния дневник)</label>
+                @if (_c.AccidentRateIsManual)
+                {
+                    <div class="alert warn small">Ставката от закона няма да се прилага. Въведете основание и обяснение.</div>
+                    <div class="form-grid">
+                        <label>Ставка, %
+                            <select @bind="_c.AccidentRate">
+                                @foreach (var r in (_rateTable ?? NomenclatureCatalog.AccidentRateTables.LastOrDefault())?.Rates.Order() ?? Enumerable.Empty<decimal>()) { <option value="@r">@r.ToString("0.0#")</option> }
+                            </select>
+                        </label>
+                        <label>Нормативно основание (закон, член, приложение, ред)<input @bind="_c.AccidentRateManualBasis" /></label>
+                        <label class="span2">Обяснение защо не се прилага ставката по основната дейност<input @bind="_c.AccidentRateManualReason" /></label>
+                    </div>
+                }
+            }
+        </fieldset>
         @if (DialogMode == Mode.Edit)
         {
             <details>
@@ -69,13 +115,28 @@
                 Id = c.Id, Name = c.Name, Eik = c.Eik, IsVatRegistered = c.IsVatRegistered, VatNumber = c.VatNumber, City = c.City,
                 PostCode = c.PostCode, Address = c.Address, Iban = c.Iban, Manager = c.Manager, VatSubmitterEgn = c.VatSubmitterEgn,
                 VatSubmitterName = c.VatSubmitterName, VatSubmitterIsManager = c.VatSubmitterIsManager, ActivityCode = c.ActivityCode,
-                MainActivityNumber = c.MainActivityNumber, AccidentRate = c.AccidentRate,
+                MainActivityNumber = c.MainActivityNumber, AccidentRate = c.AccidentRate, AccidentRateIsManual = c.AccidentRateIsManual,
+                AccidentRateManualReason = c.AccidentRateManualReason, AccidentRateManualBasis = c.AccidentRateManualBasis,
                 SaftOwnershipCode = c.SaftOwnershipCode, SaftUltimateOwnerNameBg = c.SaftUltimateOwnerNameBg,
                 SaftUltimateOwnerUic = c.SaftUltimateOwnerUic, SaftUltimateOwnerNameForeignCyrillic = c.SaftUltimateOwnerNameForeignCyrillic,
                 SaftUltimateOwnerNameForeignLatin = c.SaftUltimateOwnerNameForeignLatin, SaftUltimateOwnerCountry = c.SaftUltimateOwnerCountry,
             };
         }
+        _activity = PayrollNormative.CheckActivity(_c.ActivityCode, _today).Item;
         return Task.CompletedTask;
+    }
+
+    private readonly DateOnly _today = DateOnly.FromDateTime(DateTime.Today);
+    private ClassificationItem? _activity;
+    private MinimumIncomeTable? _modTable => NomenclatureCatalog.MinimumIncomeTableFor(_today) ?? NomenclatureCatalog.MinimumIncomeTables.LastOrDefault();
+    private AccidentRateTable? _rateTable => NomenclatureCatalog.AccidentRateTableFor(_today);
+
+    private void PickActivity(ClassificationItem? item)
+    {
+        _activity = item;
+        _c.ActivityCode = item is null ? "" : NomenclatureCatalog.KidD1Code(item.Code);
+        var rows = item is null || _modTable is null ? [] : _modTable.RowsForActivity(item.Code);
+        _c.MainActivityNumber = rows.Count == 1 ? rows[0].Row.ToString() : "";
     }
 
     private async Task SaveAsync()

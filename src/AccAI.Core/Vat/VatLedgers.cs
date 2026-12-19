@@ -141,7 +141,7 @@ public static class VatLedgerBuilder
         DocumentType.DebitNote => "02",
         DocumentType.CreditNote => "03",
         DocumentType.Protocol => "09",
-        _ => "01",
+        _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Невалиден вид документ."),
     };
 
     public static string CounterpartyId(Contact? c)
