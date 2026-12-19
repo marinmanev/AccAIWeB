@@ -63,7 +63,7 @@ else
         {
             @if (Keys.ServerBackend == AssistantBackend.Cloudflare)
             {
-                <p>Асистентът използва безплатния модел на сървъра (Cloudflare Workers AI, @Keys.CloudflareModel), до @Usage.DailyLimit съобщения на ден за целия офис. Не е нужен ключ.</p>
+                <p>Асистентът използва безплатния модел на сървъра (Cloudflare Workers AI, @Keys.CloudflareModel), до @Usage.DailyLimit съобщения на ден за целия офис. Не е нужен ключ. API токенът на Cloudflare е само на сървъра и не се показва.</p>
                 <p class="muted">По желание можете да въведете собствен API ключ на Anthropic, за да работи асистентът с Claude без дневен лимит. Разходите тогава се плащат към Anthropic от вас.</p>
             }
             else if (Keys.ServerBackend == AssistantBackend.Anthropic)
@@ -80,6 +80,21 @@ else
             </div>
             <p class="muted">Ключът се пази криптиран и не се показва отново.</p>
         }
+        @if (S.OfficeId is int officeId && Keys.ServerBackend != AssistantBackend.None && !_ownKey)
+        {
+            var q = Usage.StatusFor(officeId);
+            <p class="small">@UsageText(q)
+                @if (q.ProviderQuotaExhausted) { <b> Безплатната квота на Cloudflare за днес е изчерпана.</b> }
+            </p>
+        }
+        <div class="toolbar">
+            <button disabled="@(Busy || _testing)" @onclick="TestConnectionAsync">Тест на връзката</button>
+            @if (_test != null)
+            {
+                <span class="@(_test.Ok == true ? "" : "muted")" style="color:@(_test.Ok == true ? "#15803d" : "#b45309")">@_test.Message
+                    @if (_test.Elapsed is { } el) { <span> (@el.TotalSeconds.ToString("0.0", Bg) с)</span> }</span>
+            }
+        </div>
     </div>
 
     <div class="card" style="max-width:900px; margin-top:16px">
@@ -216,6 +231,34 @@ else
             });
             S.Office!.Name = name;
         }, "Името е записано.");
+    }
+
+    private string UsageText(AccAI.Data.Ai.AssistantQuotaStatus q)
+    {
+        var cf = Keys.ServerBackend == AssistantBackend.Cloudflare;
+        string N(double v) => Math.Round(v).ToString("N0", Bg);
+        return $"Използване днес (UTC): офисът – {q.OfficeMessages} от {q.OfficeMessagesLimit} съобщения" +
+               (cf ? $", ≈ {N(q.OfficeNeurons)} от {N(q.OfficeNeuronsLimit)} Neurons" : "") +
+               $"; целият сървър – {q.TotalMessages} от {q.TotalMessagesLimit} съобщения" +
+               (cf ? $", ≈ {N(q.TotalNeurons)} от {N(q.TotalNeuronsLimit)} Neurons" : "") + ".";
+    }
+
+    private bool _testing;
+    private AssistantKeys.Health? _test;
+
+    private async Task TestConnectionAsync()
+    {
+        _testing = true;
+        _test = new AssistantKeys.Health(null, "Проверявам…", null, null);
+        try
+        {
+            S.RequireAdmin();
+            var choice = await Keys.ForAsync(S);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            _test = await Keys.TestAsync(choice, cts.Token);
+        }
+        catch (Exception e) { _test = new AssistantKeys.Health(false, e.Message, null, null); }
+        finally { _testing = false; }
     }
 
     private async Task SaveKeyAsync(string? key)

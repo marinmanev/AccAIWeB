@@ -176,7 +176,7 @@ public class AssistantChatTests
         var first = JsonDocument.Parse(api.Requests[0].Body).RootElement;
         Assert.Equal(AnthropicAssistantProvider.DefaultModel, first.GetProperty("model").GetString());
         Assert.Equal("default", first.GetProperty("fallbacks").GetString());
-        Assert.Equal(AssistantTools.Specs.Count, first.GetProperty("tools").GetArrayLength());
+        Assert.Equal(AssistantTools.Specs.Count + 1, first.GetProperty("tools").GetArrayLength()); // + legal_rules
         Assert.Equal("high", first.GetProperty("output_config").GetProperty("effort").GetString());
         Assert.Equal("ephemeral", first.GetProperty("system")[0].GetProperty("cache_control").GetProperty("type").GetString());
         var tb = first.GetProperty("tools").EnumerateArray().Single(x => x.GetProperty("name").GetString() == "trial_balance");

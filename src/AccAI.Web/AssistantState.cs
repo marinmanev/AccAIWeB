@@ -7,8 +7,10 @@ public sealed class AssistantState
 {
     public abstract class Item;
 
-    public sealed class Bubble(string text, bool fromUser, bool warning = false) : Item
+    public sealed class Bubble(string text, bool fromUser, bool warning = false, string? footer = null) : Item
     {
+        /// <summary>Under an answer: the help sections it used and how long it took.</summary>
+        public string? Footer { get; } = footer;
         public string Text { get; } = text;
         public bool FromUser { get; } = fromUser;
         public bool Warning { get; } = warning;
@@ -28,6 +30,7 @@ public sealed class AssistantState
     public bool Busy { get; set; }
     public string Status { get; set; } = "";
     public CancellationTokenSource? Cancel { get; set; }
+    public TimeSpan? LastElapsed { get; set; }
 
     public void Reset(int companyId)
     {

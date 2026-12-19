@@ -9,9 +9,33 @@
     <div class="toolbar" style="justify-content:space-between">
         <h1 style="margin:0">AI асистент</h1>
         <div class="toolbar" style="margin:0">
-            <span class="muted small">@KeyText</span>
             <button @onclick="NewChat">Нов разговор</button>
         </div>
+    </div>
+    <div class="muted small" style="display:flex; flex-wrap:wrap; gap:4px 18px; margin:-4px 0 8px">
+        @if (_key.Available)
+        {
+            var (provider, model) = Keys.Names(_key);
+            var health = Keys.LastHealth;
+            <span>Доставчик: <b>@provider</b></span>
+            <span>Модел: <b>@model</b></span>
+            <span>Връзка: <b style="color:@(health.Ok == false ? "#b45309" : "inherit")">@(health.Ok switch { true => "работи", false => "грешка", _ => "не е проверена" })</b></span>
+            @if (_key.IsServer && S.OfficeId is int office)
+            {
+                var q = Usage.StatusFor(office);
+                <span>Оставащи съобщения днес: <b>@(q.MessagesLeft == int.MaxValue ? "без лимит" : q.MessagesLeft.ToString())</b></span>
+                @if (_key.Backend == AssistantBackend.Cloudflare)
+                {
+                    <span title="Оценка по използваните токени. Безплатната квота на Cloudflare е 10 000 Neurons на ден за целия акаунт.">Квота: <b>≈ @Math.Round(q.NeuronsLeft).ToString("N0", Bg) Neurons</b> за офиса днес</span>
+                }
+            }
+            else if (_key.IsOwn) { <span>API ключ на офиса, без дневен лимит</span> }
+            @if (Chat.LastElapsed is { } t) { <span>Последен отговор: <b>@t.TotalSeconds.ToString("0.0", Bg) с</b></span> }
+        }
+        else
+        {
+            <span>@NoKeyText</span>
+        }
     </div>
     <Errors List="ErrorList" />
     <div class="messages" @ref="_messages">
@@ -20,7 +44,7 @@
         {
             if (item is AssistantState.Bubble b)
             {
-                <div class="msg @(b.FromUser ? "user" : "assistant")" style="@BubbleStyle(b)">@b.Text</div>
+                <div class="msg @(b.FromUser ? "user" : "assistant")" style="@BubbleStyle(b)">@b.Text@if (b.Footer != null) { <div class="muted small" style="margin-top:6px; font-family:inherit">@b.Footer</div> }</div>
             }
             else if (item is AssistantState.Proposal p)
             {
@@ -60,9 +84,8 @@
     private string _input = "";
     private AssistantKeys.Choice _key = AssistantKeys.Choice.None;
 
-    private string KeyText => _key.IsOwn ? $"{Keys.Describe(_key)} с API ключа на офиса."
-        : _key.IsServer ? $"{Keys.Describe(_key)}. Оставащи съобщения днес: {Usage.LeftToday(S.OfficeId!.Value)} от {Usage.DailyLimit}."
-        : S.IsAdmin ? "Асистентът не е настроен на сървъра. Можете да добавите API ключ на Anthropic в „Офис и потребители“."
+    private string NoKeyText => S.IsAdmin
+        ? "Асистентът не е настроен на сървъра. Администраторът на сървъра трябва да зададе CloudflareAI:AccountId и CloudflareAI:ApiToken, или можете да добавите API ключ на Anthropic в „Офис и потребители“."
         : "Асистентът не е настроен. Помолете администратора на офиса.";
 
     protected override async Task LoadAsync()
@@ -93,7 +116,7 @@
     {
         var tools = new AssistantTools(S.CreateDb, S.CompanyId);
         tools.ProposalMade += p => Chat.Items.Add(new AssistantState.Proposal(p));
-        var chat = new AssistantChat(tools, Keys.CreateProvider(choice));
+        var chat = new AssistantChat(tools, Keys.CreateProvider(choice), Keys.ChatOptions(choice, S.OfficeId!.Value, Usage.Quota));
         chat.Activity += a => { Chat.Status = a.Label; InvokeAsync(StateHasChanged); };
         return chat;
     }
@@ -105,9 +128,9 @@
         ErrorList.Clear();
         _key = await Keys.ForAsync(S);
         if (!_key.Available) return;
-        if (_key.IsServer && !Usage.TryUse(S.OfficeId!.Value))
+        if (_key.IsServer && !Usage.Quota.TryStartMessage(S.OfficeId!.Value, out var refusal))
         {
-            ErrorList.Add($"Дневният лимит от {Usage.DailyLimit} съобщения към асистента е изчерпан. Опитайте утре.");
+            ErrorList.Add(refusal!);
             return;
         }
         if (Chat.Chat == null || Chat.ChatKey != _key.Id) { Chat.Chat = CreateChat(_key); Chat.ChatKey = _key.Id; }
@@ -121,11 +144,18 @@
         try
         {
             var reply = await Task.Run(() => chat.SendAsync(text, cts.Token));
+            Keys.Report(true, "Връзката работи.", reply.Elapsed);
             if (chat != Chat.Chat) return; // A new conversation was started meanwhile.
-            Chat.Items.Add(new AssistantState.Bubble(reply.Text, false, reply.Refused || reply.Truncated));
+            Chat.LastElapsed = reply.Elapsed;
+            var footer = (reply.Sources.Count > 0 ? "Източник: ръководството на AccAIWeB – " + string.Join("; ", reply.Sources.Take(3)) + ". " : "")
+                         + $"Време за отговор: {reply.Elapsed.TotalSeconds.ToString("0.0", Bg)} с.";
+            Chat.Items.Add(new AssistantState.Bubble(reply.Text, false, reply.Refused || reply.Truncated, footer));
         }
         catch (Exception ex)
         {
+            if (ex is AssistantProviderException { IsQuotaExhausted: true, StatusCode: 429 } && _key.Backend == AssistantBackend.Cloudflare)
+                Usage.Quota.MarkProviderQuotaExhausted();
+            if (ex is not OperationCanceledException) Keys.Report(false, chat.Describe(ex), null);
             if (chat != Chat.Chat) return;
             Log.LogWarning(ex, "Assistant request failed");
             Chat.Items.Add(new AssistantState.Bubble(chat.Describe(ex), false, true));

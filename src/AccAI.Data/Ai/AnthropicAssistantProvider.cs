@@ -14,7 +14,6 @@ public sealed class AnthropicAssistantProvider : IAssistantProvider
     public const string DefaultModel = "claude-opus-5-5";
 
     private readonly AnthropicClient _client;
-    private readonly List<BetaToolUnion> _toolDefinitions = AssistantTools.Specs.Select(ToDefinition).ToList();
 
     /// <param name="apiKey">The Anthropic API key. When null, the SDK reads ANTHROPIC_API_KEY or a saved `ant auth login` profile.</param>
     public AnthropicAssistantProvider(string? apiKey)
@@ -53,7 +52,7 @@ public sealed class AnthropicAssistantProvider : IAssistantProvider
             {
                 new() { Text = request.SystemPrompt, CacheControl = new BetaCacheControlEphemeral() },
             },
-            Tools = _toolDefinitions,
+            Tools = request.Tools.Select(ToDefinition).ToList(),
             Messages = request.Messages.Select(ToParam).ToList(),
         }, ct);
 
@@ -74,7 +73,10 @@ public sealed class AnthropicAssistantProvider : IAssistantProvider
         };
         // Claude's turn goes back unchanged (thinking blocks included), so keep the raw blocks.
         var raw = response.Content.Select(b => b.Json).ToList();
-        return new AssistantCompletion(text, stop == AssistantStop.EndTurn ? [] : calls, stop, raw);
+        return new AssistantCompletion(text, stop == AssistantStop.EndTurn ? [] : calls, stop, raw)
+        {
+            Usage = new AssistantTokenUsage(response.Usage.InputTokens, response.Usage.OutputTokens),
+        };
     }
 
     private static BetaMessageParam ToParam(AssistantMessage m) => m switch

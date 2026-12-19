@@ -56,11 +56,18 @@ public enum AssistantStop
     Refusal,
 }
 
-public sealed record AssistantCompletion(string Text, IReadOnlyList<AssistantToolCall> ToolCalls, AssistantStop Stop, object? ProviderState = null);
+public sealed record AssistantCompletion(string Text, IReadOnlyList<AssistantToolCall> ToolCalls, AssistantStop Stop, object? ProviderState = null)
+{
+    /// <summary>Tokens the call used, when the service reports them.</summary>
+    public AssistantTokenUsage? Usage { get; init; }
+}
 
 /// <summary>A failed request whose message is already written for the user.</summary>
 public sealed class AssistantProviderException(string userMessage, int? statusCode = null, Exception? inner = null)
     : Exception(userMessage, inner)
 {
     public int? StatusCode { get; } = statusCode;
+
+    /// <summary>The daily quota (the service's or the app's own) is used up; calls stop until the next day.</summary>
+    public bool IsQuotaExhausted { get; init; }
 }

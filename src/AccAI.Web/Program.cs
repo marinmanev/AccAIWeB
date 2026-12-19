@@ -87,6 +87,12 @@ builder.Services.AddSingleton(cloudflareAi);
 builder.Services.AddSingleton(new AccAI.Data.Ai.AssistantRateLimiter(cloudflareAi.RequestsPerMinute));
 // The provider applies its own timeout per call and lets a user's stop cancel it.
 builder.Services.AddHttpClient(AssistantKeys.CloudflareHttpClient, c => c.Timeout = Timeout.InfiniteTimeSpan);
+// The assistant's help about the program: built in, or a folder that is re-indexed when a file changes.
+builder.Services.AddSingleton(config["Assistant:KnowledgePath"] is { Length: > 0 } helpFolder
+    ? AccAI.Data.Ai.Knowledge.AccAIKnowledgeBase.FromFolder(helpFolder)
+    : AccAI.Data.Ai.Knowledge.AccAIKnowledgeBase.Embedded());
+// Approved legal rules from the Regulatory Intelligence Center; none until it is installed.
+builder.Services.AddSingleton<AccAI.Data.Ai.IRegulatoryKnowledge>(AccAI.Data.Ai.NoRegulatoryKnowledge.Instance);
 builder.Services.AddSingleton<LegalOptions>(_ => config.GetSection("Legal").Get<LegalOptions>() ?? new LegalOptions());
 builder.Services.AddSingleton<SignUpOptions>(_ => config.GetSection("SignUp").Get<SignUpOptions>() ?? new SignUpOptions());
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();

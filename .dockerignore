@@ -7,4 +7,5 @@
 .git
 .github
 tests
-docs
+docs/*
+!docs/assistant-knowledge

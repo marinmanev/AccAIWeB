@@ -95,9 +95,9 @@ public class CloudflareAssistantTests
 
         // Every accounting tool is offered, with its JSON schema.
         var tools = first.GetProperty("tools");
-        Assert.Equal(AssistantTools.Specs.Count, tools.GetArrayLength());
+        Assert.Equal(AssistantTools.Specs.Count + 1, tools.GetArrayLength()); // + legal_rules
         var names = tools.EnumerateArray().Select(x => x.GetProperty("function").GetProperty("name").GetString()).ToList();
-        foreach (var n in new[] { "company_info", "list_accounts", "trial_balance", "account_card", "open_items", "find_contacts", "document_register", "vat_return" })
+        foreach (var n in new[] { "company_info", "list_accounts", "trial_balance", "account_card", "open_items", "find_contacts", "document_register", "vat_return", "financial_statements", "propose_journal_entry", "legal_rules" })
             Assert.Contains(n, names);
         var tb = tools.EnumerateArray().Single(x => x.GetProperty("function").GetProperty("name").GetString() == "trial_balance").GetProperty("function");
         Assert.Equal("object", tb.GetProperty("parameters").GetProperty("type").GetString());

@@ -22,5 +22,7 @@
   <ItemGroup>
     <!-- NAP's SAF-T schema v1.0.3 (SHA-256 a152c5d0…d188f), used to validate exported files. -->
     <EmbeddedResource Include="Saft\BG_SAFT_Schema_V_1.0.3.xsd" LogicalName="BG_SAFT_Schema.xsd" />
+    <!-- The AI assistant's help about the program (AccAIKnowledgeBase). -->
+    <EmbeddedResource Include="..\..\docs\assistant-knowledge\*.md" LogicalName="AccAI.Knowledge.%(Filename)%(Extension)" Link="Ai\Knowledge\docs\%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

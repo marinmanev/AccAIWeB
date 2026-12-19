@@ -146,7 +146,7 @@ public sealed partial class CloudflareWorkersAiProvider : IAssistantProvider
                 var error = ErrorMessage(text);
                 var retryable = status is (429 or 500 or 502 or 503 or 504) && !IsDailyQuota(error);
                 if (!retryable || attempt >= _options.MaxRetries)
-                    throw new AssistantProviderException(DescribeStatus(status, error), status);
+                    throw new AssistantProviderException(DescribeStatus(status, error), status) { IsQuotaExhausted = status == 429 && IsDailyQuota(error) };
                 retryAfter = response.Headers.RetryAfter?.Delta;
             }
             catch (HttpRequestException) when (attempt < _options.MaxRetries && !ct.IsCancellationRequested)
@@ -223,14 +223,14 @@ public sealed partial class CloudflareWorkersAiProvider : IAssistantProvider
             },
         }).ToArray());
 
-        return new JsonObject
+        var body = new JsonObject { ["model"] = model, ["messages"] = messages };
+        if (request.Tools.Count > 0)
         {
-            ["model"] = model,
-            ["messages"] = messages,
-            ["tools"] = tools,
-            ["tool_choice"] = "auto",
-            ["max_completion_tokens"] = maxOutputTokens,
-        };
+            body["tools"] = tools;
+            body["tool_choice"] = "auto";
+        }
+        body["max_completion_tokens"] = maxOutputTokens;
+        return body;
     }
 
     /// <summary>Reads choices[0] of a Chat Completions response (also when Cloudflare wraps it in "result").</summary>
@@ -270,7 +270,14 @@ public sealed partial class CloudflareWorkersAiProvider : IAssistantProvider
             _ when calls.Count > 0 => AssistantStop.ToolUse,
             _ => AssistantStop.EndTurn,
         };
-        return new AssistantCompletion(text, calls, stop);
+        return new AssistantCompletion(text, calls, stop) { Usage = ParseUsage(root) };
+    }
+
+    private static AssistantTokenUsage? ParseUsage(JsonElement root)
+    {
+        if (!root.TryGetProperty("usage", out var u) || u.ValueKind != JsonValueKind.Object) return null;
+        static long Read(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.TryGetInt64(out var n) ? n : 0;
+        return new AssistantTokenUsage(Read(u, "prompt_tokens"), Read(u, "completion_tokens"));
     }
 
     private static string ContentText(JsonElement content) => content.ValueKind switch
@@ -331,6 +338,8 @@ public sealed partial class CloudflareWorkersAiProvider : IAssistantProvider
 
     private string DescribeStatus(int status, string error) => status switch
     {
+        _ when error.Contains("7003", StringComparison.Ordinal) || error.Contains("object identifier", StringComparison.OrdinalIgnoreCase) =>
+            "Cloudflare не намира акаунта. Администраторът на сървъра трябва да провери CloudflareAI:AccountId.",
         429 when IsDailyQuota(error) =>
             "Безплатната дневна квота на Cloudflare Workers AI (10 000 Neurons) е изчерпана. Асистентът ще работи отново след 00:00 UTC.",
         429 => "Cloudflare Workers AI ограничи броя заявки. Изчакайте минута и опитайте пак.",

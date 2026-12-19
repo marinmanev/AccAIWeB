@@ -9,6 +9,8 @@ COPY src/AccAI.Printing/AccAI.Printing.csproj src/AccAI.Printing/
 COPY src/AccAI.Web/AccAI.Web.csproj src/AccAI.Web/
 RUN dotnet restore src/AccAI.Web/AccAI.Web.csproj
 COPY src/ src/
+# The assistant's help about the program is built into AccAI.Data.dll.
+COPY docs/assistant-knowledge/ docs/assistant-knowledge/
 RUN dotnet publish src/AccAI.Web/AccAI.Web.csproj -c Release -o /app --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:8.0

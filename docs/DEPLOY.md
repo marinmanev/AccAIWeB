@@ -134,6 +134,7 @@ The Workers Free plan includes 10,000 Neurons a day for the whole account; past 
 The id and token stay on the server: they are not in `appsettings.json`, not in the repository, and never sent to the
 browser. Each office is limited to `Assistant__DailyMessagesPerOffice` messages a day, so one office can't use up the
 shared quota. An office that enters its own Anthropic key uses Claude instead, with no daily limit.
+Full guide: [AI_ASSISTANT_SETUP.md](../AI_ASSISTANT_SETUP.md).
 
 ## Settings
 
@@ -155,6 +156,11 @@ parts, for example `Assistant__DailyMessagesPerOffice=50`.
 | `CloudflareAI__RequestsPerMinute` | `30` | Calls to Cloudflare per minute from the whole server; `0` for no limit |
 | `Assistant__ApiKey` | empty | Server's Anthropic key, used only when Cloudflare is not set up |
 | `Assistant__DailyMessagesPerOffice` | `30` | Limit per office per day on the server's model (Cloudflare or Anthropic) |
+| `Assistant__DailyMessagesTotal` | `300` | Limit for the whole server per day |
+| `CloudflareAI__DailyNeuronBudget` | `9000` | Estimated Neurons the whole server may use per UTC day (below the free 10,000) |
+| `CloudflareAI__DailyNeuronsPerOffice` | `2000` | Estimated Neurons one office may use per UTC day |
+| `Assistant__KnowledgePath` | empty | Folder with the assistant's help (Markdown); empty uses the built-in copy |
+| `Assistant__UsageFile` | `<keys>/assistant-usage.json` | Where today's AI usage is kept across restarts |
 | `Legal__Operator`, `__Email`, `__Address`, `__Hosting` | empty | Shown on `/legal/privacy` and `/legal/terms` |
 | `DataProtection__KeysPath` | `/data/keys` | Where the encryption keys are kept |
 | `Saft__SchemaFolder` | `/data/nap` | NAP's SAF-T XSD files |
