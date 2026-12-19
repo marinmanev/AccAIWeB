@@ -28,6 +28,59 @@ public class DocumentTests
     }
 
     [Fact]
+    public async Task NinePercentVatRequiresAnEligibleLegalCategory()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var customer = await t.AddContactAsync();
+        var doc = await Sale(t, customer, 100m, 9m);
+        await t.Documents.SaveDraftAsync(doc);
+
+        var error = await Assert.ThrowsAsync<ValidationFailedException>(() => t.Documents.PostAsync(doc.Id));
+        Assert.Contains(error.Errors, x => x.Contains("ставката 9% изисква основание"));
+    }
+
+    [Fact]
+    public async Task NinePercentVatCanBePostedWithAnEligibleAccommodationCategory()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var customer = await t.AddContactAsync();
+        var doc = await Sale(t, customer, 100m, 9m);
+        doc.Lines.Single().ReducedVatCategory = ReducedVatCategory.Accommodation;
+        await t.Documents.SaveDraftAsync(doc);
+
+        await t.Documents.PostAsync(doc.Id);
+
+        Assert.Equal(9m, doc.VatAmount);
+    }
+
+    [Fact]
+    public void Money_rounding_is_midpoint_away_from_zero()
+    {
+        Assert.Equal(1.01m, DocumentCalculator.Round(1.005m));
+        Assert.Equal(-1.01m, DocumentCalculator.Round(-1.005m));
+        Assert.Equal(1.00m, DocumentCalculator.Round(1.004m));
+        Assert.Equal(-1.00m, DocumentCalculator.Round(-1.004m));
+    }
+
+    [Fact]
+    public async Task SalesNumbersAreUniquePerCompanyAcrossInvoicesAndCreditNotes()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var customer = await t.AddContactAsync();
+
+        var invoice = await Sale(t, customer, 100m, 20m);
+        invoice.Number = "0000000042";
+        await t.Documents.SaveDraftAsync(invoice);
+
+        var creditNote = await Sale(t, customer, 10m, 20m);
+        creditNote.Type = DocumentType.CreditNote;
+        creditNote.RelatedDocumentId = invoice.Id;
+        creditNote.Number = invoice.Number;
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => t.Documents.SaveDraftAsync(creditNote));
+    }
+
+    [Fact]
     public void InvoiceNumbersAreTenDigits()
     {
         Assert.Equal("0000000001", InvoiceNumber.Next(null));
@@ -101,6 +154,58 @@ public class DocumentTests
         var doc = await t.Documents.SaveDraftAsync(await Sale(t, customer, 100m, 20));
         var ex = await Assert.ThrowsAsync<ValidationFailedException>(() => t.Documents.PostAsync(doc.Id));
         Assert.Contains(ex.Errors, e => e.Contains("не е регистрирана"));
+    }
+
+    [Fact]
+    public async Task IntraCommunitySupplyInvoiceMayBeIssuedUntilFifteenthOfFollowingMonth()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var customer = await t.Contacts.SaveAsync(new Contact
+        {
+            CompanyId = t.Company.Id, Name = "Muster GmbH", Country = "DE", VatNumber = "DE123456789",
+            IsCustomer = true,
+        });
+        var doc = await Sale(t, customer, 100m, 0m);
+        doc.VatTreatment = VatTreatment.IntraEuSupply;
+        doc.VatExemptionReason = "чл. 53, ал. 1 ЗДДС";
+        doc.IssueDate = new DateOnly(2026, 4, 15);
+
+        await t.Documents.SaveDraftAsync(doc);
+        await t.Documents.PostAsync(doc.Id);
+
+        Assert.Equal(DocumentStatus.Posted, doc.Status);
+    }
+
+    [Fact]
+    public async Task IntraCommunitySupplyInvoiceAfterFifteenthOfFollowingMonthIsRejected()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var customer = await t.Contacts.SaveAsync(new Contact
+        {
+            CompanyId = t.Company.Id, Name = "Muster GmbH", Country = "DE", VatNumber = "DE123456789",
+            IsCustomer = true,
+        });
+        var doc = await Sale(t, customer, 100m, 0m);
+        doc.VatTreatment = VatTreatment.IntraEuSupply;
+        doc.VatExemptionReason = "чл. 53, ал. 1 ЗДДС";
+        doc.IssueDate = new DateOnly(2026, 4, 16);
+        await t.Documents.SaveDraftAsync(doc);
+
+        var error = await Assert.ThrowsAsync<ValidationFailedException>(() => t.Documents.PostAsync(doc.Id));
+        Assert.Contains(error.Errors, x => x.Contains("15-о число"));
+    }
+
+    [Fact]
+    public async Task DomesticSalesInvoiceKeepsTheGeneralFiveDayDeadline()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var customer = await t.AddContactAsync();
+        var doc = await Sale(t, customer, 100m, 20m);
+        doc.IssueDate = doc.TaxEventDate.AddDays(6);
+        await t.Documents.SaveDraftAsync(doc);
+
+        var error = await Assert.ThrowsAsync<ValidationFailedException>(() => t.Documents.PostAsync(doc.Id));
+        Assert.Contains(error.Errors, x => x.Contains("до 5 дни"));
     }
 
     [Fact]

@@ -27,6 +27,13 @@
     <ProjectReference Include="..\..\src\AccAI.Data\AccAI.Data.csproj" />
     <ProjectReference Include="..\..\src\AccAI.Data.Postgres\AccAI.Data.Postgres.csproj" />
     <ProjectReference Include="..\..\src\AccAI.Printing\AccAI.Printing.csproj" />
+    <ProjectReference Include="..\..\src\AccAI.Web\AccAI.Web.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- NAP's official SAF-T 1.0.3 files, unchanged (docs/saft/official/README.md lists their SHA-256 and source). -->
+    <Content Include="..\..\docs\saft\official\1.0.3\extracted\*" LinkBase="official\1.0.3" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\saft\official\1.0.3\*.xlsx" LinkBase="official\1.0.3" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

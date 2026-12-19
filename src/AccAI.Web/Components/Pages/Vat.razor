@@ -2,6 +2,7 @@
 @inherits AppPage
 @using System.IO.Compression
 @using AccAI.Core.Vat
+@using AccAI.Core.Entities
 @using AccAI.Printing
 <PageTitle>ДДС · AccAI</PageTitle>
 <h1>ДДС: дневници и справка-декларация</h1>
@@ -19,6 +20,175 @@
         <button disabled="@(_data is not { Filed: not null } || Busy)" @onclick="ReopenAsync">Отвори периода</button>
     }
 </div>
+
+@if (!string.IsNullOrWhiteSpace(_turnoverNotice))
+{
+    <p class="notice warn">@_turnoverNotice</p>
+}
+
+@if (_turnover != null)
+{
+    var t = _turnover;
+    <section class="card" style="margin-top:16px">
+        <h2>Годишен оборот за задължителна регистрация по ДДС · @_year г.</h2>
+        <p class="muted small">Национален праг: @Money(t.NationalThreshold). Изчислението е по чл. 168в ЗДДС и не променя автоматично регистрационния статус на фирмата.</p>
+        <p class="muted small">Основание: @t.ThresholdRule.Article · @t.ThresholdRule.Source · проверено на @Date(t.ThresholdRule.LastVerified)@(t.ThresholdRule.OpenQuestion is { } q ? $" · Отворен въпрос: {q}" : "")</p>
+        @if (t.PreviousYear is { } prev)
+        {
+            @if (t.PreviousYearThresholdExceeded && S.Company?.IsVatRegistered != true)
+            {
+                <p class="notice warn">
+                    Оборотът за @prev.Year г. (@Money(prev.IncludedTurnover)) е над прага за тази година (@Money(prev.NationalThreshold)), превишен на @Date(prev.ConfirmedExceedDate!.Value).
+                    Прагът се проверява за текущата и за предходната календарна година, а фирмата не е отбелязана като регистрирана. Проверете дали задължението за регистрация не е възникнало още тогава.
+                </p>
+            }
+            else
+            {
+                <p class="muted small">Предходна година @prev.Year: потвърден оборот @Money(prev.IncludedTurnover) при праг @Money(prev.NationalThreshold).</p>
+            }
+        }
+        <div class="grid" style="grid-template-columns: repeat(auto-fit,minmax(180px,1fr)); gap:12px">
+            <div>
+                <span class="muted small">Потвърден включен оборот</span>
+                <h2>@Money(t.IncludedTurnover)</h2>
+            </div>
+            <div>
+                <span class="muted small">Долен / горен диапазон с неясните събития</span>
+                <h3>@Money(t.TurnoverLowerBound) – @Money(t.TurnoverUpperBound)</h3>
+            </div>
+            <div>
+                <span class="muted small">Остава до прага (потвърдено)</span>
+                <h3>@Money(t.RemainingToThreshold)</h3>
+            </div>
+            <div>
+                <span class="muted small">Събития за проверка</span>
+                <h3>@t.ItemsRequiringReview</h3>
+            </div>
+            <div>
+                <span class="muted small">Сума за проверка (бруто по събития)</span>
+                <h3>@Money(t.AmountRequiringReview)</h3>
+            </div>
+        </div>
+        <div style="background:var(--surface-2);border-radius:8px;height:10px;overflow:hidden;margin:12px 0">
+            <div style="height:10px;width:@Math.Clamp(t.IncludedTurnover / t.NationalThreshold * 100m,0m,100m).ToString("0.##",Bg)% ;background:var(--accent)"></div>
+        </div>
+        @if (t.ConfirmedThresholdExceeded)
+        {
+            <p class="notice error">
+                **Прагът е потвърдено превишен на @Date(t.ConfirmedExceedDate!.Value).**
+                Дата на действие по изчислението: @Date(t.RegistrationEffectiveDate!.Value).
+                Срок за подаване на заявление: до @Date(t.ApplicationDeadline!.Value) (7 дни).
+                Проверете данъчните събития и предприемете действие; AccAI не подава заявление автоматично.
+            </p>
+        }
+        else if (t.PossibleThresholdExceeded)
+        {
+            <p class="notice warn">
+                **Възможно е прагът да е превишен.** Потвърденият оборот е под прага, но горната граница с неразгледаните доставки го надхвърля.
+                Проверете маркираните събития, преди да решите дали има задължение за регистрация.
+            </p>
+        }
+        else
+        {
+            <p class="muted">По потвърдените събития прагът не е превишен. Проверете и всички ръчни/неясни събития по-долу.</p>
+        }
+        @if (_year == 2026)
+        {
+            <p class="muted small">
+                За 2025 г. се прилагаше предходният режим с проследяване на оборота за 12 последователни месеца.
+                Този екран показва календарна година и не замества проверката на преходния режим за 2025 г.
+            </p>
+        }
+
+        @if (t.Events.Any(x => x.Decision == VatTurnoverDecision.RequiresReview))
+        {
+            <h3>Доставки и събития за счетоводна проверка</h3>
+            <div class="table-wrap">
+                <table class="grid">
+                    <thead><tr><th>Дата</th><th>Източник</th><th>Описание</th><th class="num">Основа</th><th>Причина</th></tr></thead>
+                    <tbody>
+                        @foreach (var item in t.Events.Where(x => x.Decision == VatTurnoverDecision.RequiresReview))
+                        {
+                            <tr>
+                                <td>@Date(item.Date)</td>
+                                <td>@item.SourceReference</td>
+                                <td>@item.Description</td>
+                                <td class="num">@Money(item.Amount)</td>
+                                <td>@item.Reason</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+        <h3>Ръчни оборотни събития извън фактурите</h3>
+        <p class="muted small">Използвайте за авансови плащания преди данъчно събитие, корекции или други събития, които не се виждат в продажбен документ. За включване/изключване се изисква законово основание и доказателство.</p>
+        <p class="notice warn small">Не въвеждайте една и съща данъчна основа едновременно като ръчно събитие и като част от фактура. При последваща фактура/кредитно известие проверете дали авансът вече е включен, за да избегнете двойно броене.</p>
+        @if (S.CanEdit)
+        {
+            <div class="form-grid three">
+                <label>Дата<input type="date" @bind="_turnoverDate" /></label>
+                <label>Данъчна основа / корекция (EUR)<input type="number" step="0.01" @bind="_turnoverAmount" /></label>
+                <label>Описание<input @bind="_turnoverDescription" /></label>
+                <label>Класификация
+                    <select @bind="_turnoverDecision">
+                        <option value="@VatTurnoverManualDecision.RequiresReview">Изисква проверка</option>
+                        <option value="@VatTurnoverManualDecision.Include">Включи</option>
+                        <option value="@VatTurnoverManualDecision.Exclude">Изключи</option>
+                    </select>
+                </label>
+                <label>Законова норма / основание<input @bind="_turnoverLegalBasis" /></label>
+                <label>Документ / доказателство<input @bind="_turnoverEvidence" /></label>
+            </div>
+            <button class="primary" disabled="@Busy" @onclick="AddTurnoverAdjustmentAsync">Добави оборотно събитие</button>
+        }
+        @if (t.Events.Any(x => x.AdjustmentId is not null))
+        {
+            <div class="table-wrap">
+                <table class="grid">
+                    <thead><tr><th>Дата</th><th>Описание</th><th class="num">Сума</th><th>Класификация</th><th>Правно основание</th><th>Доказателство</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var item in t.Events.Where(x => x.AdjustmentId is not null))
+                        {
+                            <tr>
+                                <td>@Date(item.Date)</td><td>@item.Description</td><td class="num">@Money(item.Amount)</td>
+                                <td>@VatTurnoverDecisionText(item.Decision)</td><td>@item.Reason</td><td>@item.EvidenceReference</td>
+                                <td>
+                                    @if (S.CanEdit)
+                                    {
+                                        <button class="icon" title="Изтрий" disabled="@Busy" @onclick="() => DeleteTurnoverAdjustmentAsync(item.AdjustmentId!.Value)">✕</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
+<section class="card" style="margin-top:16px">
+    <h2>Регистрация по чл. 97г ЗДДС (нова сграда или урегулиран имот)</h2>
+    <p class="muted small">
+        Отделен вид задължителна регистрация, независим от оборота и от националния праг. В сила от @Date(VatRegistrationRules.Article97g.EffectiveFrom).
+        Основание: @VatRegistrationRules.Article97g.Source. @VatRegistrationRules.Article97g.OpenQuestion
+    </p>
+    <label>Дата на възникване на данъка за доставката
+        <input type="date" @bind="_art97gDate" />
+    </label>
+    <button disabled="@Busy" @onclick="CheckArticle97g">Провери срока</button>
+    @if (_art97gMessage != null)
+    {
+        <p class="@(_art97gWarn ? "notice warn" : "muted")">@_art97gMessage</p>
+    }
+    <p class="muted small">
+        Режим за малки предприятия в ЕС: праг на годишния оборот в Съюза @Money(VatRegistrationRules.UnionTurnoverLimit.Amount!.Value) (@VatRegistrationRules.UnionTurnoverLimit.Article).
+        @VatRegistrationRules.UnionTurnoverLimit.OpenQuestion
+    </p>
+</section>
+
 @if (_data != null)
 {
     var f = _data.Figures;
@@ -83,6 +253,28 @@
     private sealed record ReturnLine(string Cell, string Name, decimal Amount);
 
     private VatPeriodData? _data;
+    private VatTurnoverOverview? _turnover;
+    private string? _turnoverNotice;
+    private DateOnly _turnoverDate = DateOnly.FromDateTime(DateTime.Today);
+    private DateOnly? _art97gDate;
+    private string? _art97gMessage;
+    private bool _art97gWarn;
+
+    private void CheckArticle97g()
+    {
+        _art97gWarn = true;
+        if (_art97gDate is not { } date) { _art97gMessage = "Въведете датата на възникване на данъка."; return; }
+        try
+        {
+            var check = VatRegistrationRules.CheckArticle97g(date, S.Company?.IsVatRegistered == true, DateOnly.FromDateTime(DateTime.Today));
+            _art97gMessage = check.Message;
+            _art97gWarn = check.State != Article97gState.AlreadyRegistered;
+        }
+        catch (ArgumentOutOfRangeException ex) { _art97gMessage = ex.Message.Split(" (Parameter")[0]; }
+    }
+    private decimal _turnoverAmount;
+    private string _turnoverDescription = "", _turnoverLegalBasis = "", _turnoverEvidence = "";
+    private VatTurnoverManualDecision _turnoverDecision = VatTurnoverManualDecision.RequiresReview;
     private int _tab;
     // Default to the previous month: that's the return due by the 14th.
     private int _month = DateTime.Today.AddMonths(-1).Month, _year = DateTime.Today.AddMonths(-1).Year;
@@ -100,11 +292,77 @@
 
     protected override async Task LoadAsync()
     {
+        // Keep the monthly VAT return usable even for historical years or years
+        // whose future statutory threshold has not yet been configured.
         await TryAsync(async () =>
         {
             var p = Period;
             _data = await S.Run(s => s.Vat.PrepareAsync(S.CompanyId, p, _coefficient));
         });
+
+        _turnover = null;
+        _turnoverNotice = null;
+        if (_year is >= 2026 and <= 2029)
+        {
+            await TryAsync(async () =>
+            {
+                _turnover = await S.Run(s => s.Vat.AnnualTurnoverAsync(S.CompanyId, _year));
+            });
+        }
+        else if (_year == 2025)
+        {
+            _turnoverNotice = "Мониторът за 2025 г. не замества преходната проверка по стария 12-месечен режим и специалните правила към 01.01.2026 г. Използвайте отделна счетоводна проверка.";
+        }
+        else
+        {
+            _turnoverNotice = "За тази година националният праг не е конфигуриран в AccAI. Обновете прага по действащия ЗДДС; месечната ДДС справка продължава да работи.";
+        }
+    }
+
+    public static string VatTurnoverDecisionText(VatTurnoverDecision decision) => decision switch
+    {
+        VatTurnoverDecision.Include => "Включено",
+        VatTurnoverDecision.Exclude => "Изключено",
+        VatTurnoverDecision.RequiresReview => "За проверка",
+        _ => decision.ToString(),
+    };
+
+    private async Task AddTurnoverAdjustmentAsync()
+    {
+        var adjustment = new VatTurnoverAdjustment
+        {
+            CompanyId = S.CompanyId,
+            Date = _turnoverDate,
+            Amount = _turnoverAmount,
+            Description = _turnoverDescription,
+            Decision = _turnoverDecision,
+            LegalBasis = _turnoverLegalBasis,
+            EvidenceReference = _turnoverEvidence,
+        };
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(s => s.Vat.SaveTurnoverAdjustmentAsync(adjustment));
+            }, "Оборотното събитие е записано."))
+        {
+            _turnoverAmount = 0;
+            _turnoverDescription = "";
+            _turnoverLegalBasis = "";
+            _turnoverEvidence = "";
+            _turnoverDecision = VatTurnoverManualDecision.RequiresReview;
+            await LoadAsync();
+        }
+    }
+
+    private async Task DeleteTurnoverAdjustmentAsync(int id)
+    {
+        if (!await ConfirmAsync("Изтриване на това оборотно събитие?")) return;
+        if (await TryAsync(async () =>
+            {
+                S.RequireEdit();
+                await S.Run(s => s.Vat.DeleteTurnoverAdjustmentAsync(S.CompanyId, id));
+            }, "Оборотното събитие е изтрито."))
+            await LoadAsync();
     }
 
     private static List<ReturnLine> Lines(VatReturnFigures f) =>

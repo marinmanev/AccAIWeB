@@ -39,6 +39,12 @@ namespace AccAI.Data.Postgres.Migrations
                     b.Property<string>("Note")
                         .HasColumnType("text");
 
+                    b.Property<int>("SickLeaveReason")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("SicknessInsuranceServiceMonthsAtStart")
+                        .HasColumnType("numeric");
+
                     b.Property<DateOnly>("To")
                         .HasColumnType("date");
 
@@ -199,6 +205,24 @@ namespace AccAI.Data.Postgres.Migrations
 
                     b.Property<string>("PostCode")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("SaftOwnershipCode")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SaftUltimateOwnerCountry")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SaftUltimateOwnerNameBg")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SaftUltimateOwnerNameForeignCyrillic")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SaftUltimateOwnerNameForeignLatin")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SaftUltimateOwnerUic")
                         .HasColumnType("text");
 
                     b.Property<string>("VatNumber")
@@ -389,12 +413,23 @@ namespace AccAI.Data.Postgres.Migrations
                     b.Property<int>("VatTreatment")
                         .HasColumnType("integer");
 
+                    b.Property<string>("VatTurnoverNote")
+                        .HasColumnType("text");
+
+                    b.Property<int>("VatTurnoverOverride")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("WarehouseId")
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
 
                     b.HasIndex("ContactId");
+
+                    b.HasIndex("CompanyId", "Number")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Documents_CompanyId_Number_Sales")
+                        .HasFilter("\"Direction\" = 0 AND \"Type\" <> 3 AND \"Number\" <> ''");
 
                     b.HasIndex("CompanyId", "TaxEventDate");
 
@@ -432,6 +467,9 @@ namespace AccAI.Data.Postgres.Migrations
 
                     b.Property<decimal>("Quantity")
                         .HasColumnType("numeric");
+
+                    b.Property<int>("ReducedVatCategory")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Unit")
                         .IsRequired()
@@ -507,6 +545,12 @@ namespace AccAI.Data.Postgres.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<decimal?>("MinimumInsurableIncomeOverride")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("MinimumInsurableIncomeSource")
+                        .HasColumnType("text");
+
                     b.Property<string>("NkpdCode")
                         .IsRequired()
                         .HasColumnType("text");
@@ -576,6 +620,24 @@ namespace AccAI.Data.Postgres.Migrations
                     b.Property<DateOnly>("AcquisitionDate")
                         .HasColumnType("date");
 
+                    b.Property<string>("AiHpcEvidenceReference")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("AiHpcNewAndUnused")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("AiHpcOtherRegimeNotApplied")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("AiHpcPurpose")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("AiHpcRegime")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("AiHpcTechnicalSpecification")
+                        .HasColumnType("text");
+
                     b.Property<int>("AssetAccountId")
                         .HasColumnType("integer");
 
@@ -600,6 +662,9 @@ namespace AccAI.Data.Postgres.Migrations
 
                     b.Property<DateOnly>("InUseDate")
                         .HasColumnType("date");
+
+                    b.Property<bool>("IsElectricVehicle")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -1036,6 +1101,68 @@ namespace AccAI.Data.Postgres.Migrations
                     b.ToTable("Payslips");
                 });
 
+            modelBuilder.Entity("AccAI.Core.Entities.RetentionRecord", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("EarliestReviewDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("LegalBasis")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("LegalHold")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("LegalHoldReason")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly?>("LegalHoldUntil")
+                        .HasColumnType("date");
+
+                    b.Property<int>("PeriodYear")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RetentionCategory")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("RetentionStartDate")
+                        .HasColumnType("date");
+
+                    b.Property<int>("RetentionYears")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ReviewNote")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ReviewedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ReviewedBy")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("SpecialPeriodsChecked")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "RetentionCategory", "PeriodYear")
+                        .IsUnique();
+
+                    b.ToTable("RetentionRecords");
+                });
+
             modelBuilder.Entity("AccAI.Core.Entities.StockMovement", b =>
                 {
                     b.Property<long>("Id")
@@ -1086,6 +1213,198 @@ namespace AccAI.Data.Postgres.Migrations
                     b.HasIndex("CompanyId", "ItemId", "WarehouseId", "Date");
 
                     b.ToTable("StockMovements");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.TaxDifference", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Direction")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("EvidenceReference")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("ExpectedReversalYear")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("LegalBasis")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Nature")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("OriginYear")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "OriginYear");
+
+                    b.ToTable("TaxDifferences");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.TaxDifferenceReversal", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("EvidenceReference")
+                        .HasColumnType("text");
+
+                    b.Property<string>("LegalBasis")
+                        .HasColumnType("text");
+
+                    b.Property<int>("TaxDifferenceId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TaxDifferenceId");
+
+                    b.HasIndex("CompanyId", "Year");
+
+                    b.ToTable("TaxDifferenceReversals");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.TaxLossApplication", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TaxLossCarryForwardId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TaxLossCarryForwardId");
+
+                    b.HasIndex("CompanyId", "Year", "TaxLossCarryForwardId")
+                        .IsUnique();
+
+                    b.ToTable("TaxLossApplications");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.TaxLossCarryForward", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("GeneratedBySystem")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text");
+
+                    b.Property<int>("OriginYear")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "OriginYear")
+                        .IsUnique();
+
+                    b.ToTable("TaxLossCarryForwards");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.TaxResearchDevelopmentExpense", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ActivityKind")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric");
+
+                    b.Property<bool>("CapitalizedAsIntangibleAsset")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("EvidenceReference")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("HasPublicFinancialAid")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsContracted")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("MarketTermsConfirmed")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("OtherRequirementsConfirmed")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "Year");
+
+                    b.ToTable("TaxResearchDevelopmentExpenses");
                 });
 
             modelBuilder.Entity("AccAI.Core.Entities.User", b =>
@@ -1183,6 +1502,43 @@ namespace AccAI.Data.Postgres.Migrations
                         .IsUnique();
 
                     b.ToTable("VatReturns");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.VatTurnoverAdjustment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<int>("Decision")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("EvidenceReference")
+                        .HasColumnType("text");
+
+                    b.Property<string>("LegalBasis")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "Date");
+
+                    b.ToTable("VatTurnoverAdjustments");
                 });
 
             modelBuilder.Entity("AccAI.Core.Entities.Warehouse", b =>
@@ -1405,6 +1761,24 @@ namespace AccAI.Data.Postgres.Migrations
                     b.Navigation("Item");
 
                     b.Navigation("Warehouse");
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.TaxDifferenceReversal", b =>
+                {
+                    b.HasOne("AccAI.Core.Entities.TaxDifference", null)
+                        .WithMany()
+                        .HasForeignKey("TaxDifferenceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AccAI.Core.Entities.TaxLossApplication", b =>
+                {
+                    b.HasOne("AccAI.Core.Entities.TaxLossCarryForward", null)
+                        .WithMany()
+                        .HasForeignKey("TaxLossCarryForwardId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("AccAI.Core.Entities.User", b =>

@@ -1,5 +1,7 @@
+using AccAI.Core.Closing;
 using AccAI.Data.Services;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 
 namespace AccAI.Data.Backup;
 
@@ -35,6 +37,7 @@ public static class DataTransfer
         ("Absences", [("EmployeeId", "Employees")]),
         ("Documents", [("CompanyId", "Companies"), ("ContactId", "Contacts"), ("RelatedDocumentId", "Documents"),
             ("JournalEntryId", "JournalEntries"), ("WarehouseId", "Warehouses")]),
+        ("VatTurnoverAdjustments", [("CompanyId", "Companies")]),
         ("DocumentLines", [("DocumentId", "Documents"), ("ItemId", "Items"), ("AccountId", "Accounts")]),
         ("JournalEntries", [("CompanyId", "Companies"), ("FiscalYearId", "FiscalYears"), ("DocumentId", "Documents"),
             ("ReversesEntryId", "JournalEntries")]),
@@ -48,6 +51,12 @@ public static class DataTransfer
             ("ExpenseAccountId", "Accounts"), ("DisposalEntryId", "JournalEntries")]),
         ("DepreciationRuns", [("CompanyId", "Companies"), ("JournalEntryId", "JournalEntries")]),
         ("VatReturns", [("CompanyId", "Companies")]),
+        ("TaxLossCarryForwards", [("CompanyId", "Companies")]),
+        ("TaxLossApplications", [("CompanyId", "Companies"), ("TaxLossCarryForwardId", "TaxLossCarryForwards")]),
+        ("TaxResearchDevelopmentExpenses", [("CompanyId", "Companies")]),
+        ("TaxDifferences", [("CompanyId", "Companies")]),
+        ("TaxDifferenceReversals", [("CompanyId", "Companies"), ("TaxDifferenceId", "TaxDifferences")]),
+        ("RetentionRecords", [("CompanyId", "Companies")]),
         ("PayrollRuns", [("CompanyId", "Companies"), ("JournalEntryId", "JournalEntries")]),
         ("Payslips", [("PayrollRunId", "PayrollRuns"), ("EmployeeId", "Employees")]),
         ("AuditLog", [("CompanyId", "Companies")]),
@@ -141,6 +150,7 @@ public static class DataTransfer
         var work = PrepareCopy(companyFile);
         try
         {
+            ValidateContents(work);
             using var src = Open(work);
             var info = SingleCompany(src);
             using var dst = Open(databasePath);
@@ -157,13 +167,19 @@ public static class DataTransfer
             {
                 var map = maps[table] = new();
                 var dstColumns = Columns(dst, table, tx).ToHashSet();
-                var columns = Columns(src, table).Where(c => c != "Id" && dstColumns.Contains(c)).ToList();
+                if (dstColumns.Count == 0)
+                    throw new InvalidOperationException($"Таблица {table} липсва в базата данни. Базата не е обновена до текущата схема.");
+                var srcColumns = Columns(src, table);
+                // The copy was migrated to the current schema, so a missing table means the file is damaged.
+                if (srcColumns.Count == 0)
+                    throw new ValidationFailedException(new[] { $"Повреден файл: липсва таблица {table}." });
+                var columns = srcColumns.Where(c => c != "Id" && dstColumns.Contains(c)).ToList();
                 using var read = src.CreateCommand();
-                read.CommandText = $"SELECT Id, {string.Join(", ", columns.Select(Q))} FROM {Q(table)}";
+                read.CommandText = SelectSql(table, columns);
                 using var reader = read.ExecuteReader();
                 using var insert = dst.CreateCommand();
                 insert.Transaction = tx;
-                insert.CommandText = $"INSERT INTO {Q(table)} ({string.Join(", ", columns.Select(Q))}) VALUES ({string.Join(", ", columns.Select((_, i) => "$p" + i))}); SELECT last_insert_rowid();";
+                insert.CommandText = InsertSql(table, columns);
                 var ps = columns.Select((_, i) => insert.Parameters.AddWithValue("$p" + i, DBNull.Value)).ToList();
                 var pending = new List<(int Index, string Column, string Target, long Old)>();
                 while (reader.Read())
@@ -280,6 +296,20 @@ public static class DataTransfer
         }
     }
 
+    /// <summary>
+    /// Business rules a file must meet before any of it is imported: a damaged or hand-edited tax difference register
+    /// (reversals above the original amount, links to missing rows, invalid amounts) is refused as a whole.
+    /// </summary>
+    internal static void ValidateContents(string workPath)
+    {
+        using var db = new AccAIDbContext(new DbContextOptionsBuilder<AccAIDbContext>()
+            .UseSqlite(new SqliteConnectionStringBuilder { DataSource = workPath, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString()).Options);
+        var errors = TaxDifferenceRegisterValidator.StructuralErrors(
+            db.TaxDifferences.AsNoTracking().ToList(), db.TaxDifferenceReversals.AsNoTracking().ToList());
+        if (errors.Count > 0)
+            throw new ValidationFailedException(new[] { "Повреден файл: регистърът на данъчните разлики е невалиден. Нищо не е импортирано." }.Concat(errors).ToList());
+    }
+
     internal static CompanyFileInfo SingleCompany(SqliteConnection c)
     {
         using var cmd = c.CreateCommand();
@@ -346,6 +376,18 @@ public static class DataTransfer
         if (p != null) cmd.Parameters.AddWithValue("$p", p);
         return (long)cmd.ExecuteScalar()!;
     }
+
+    /// <summary>SELECT of the id and the given columns; valid also when no other column is copied.</summary>
+    internal static string SelectSql(string table, IReadOnlyList<string> columns) =>
+        columns.Count == 0
+            ? $"SELECT Id FROM {Q(table)}"
+            : $"SELECT Id, {string.Join(", ", columns.Select(Q))} FROM {Q(table)}";
+
+    /// <summary>INSERT of the given columns returning the new id; DEFAULT VALUES when there are none.</summary>
+    internal static string InsertSql(string table, IReadOnlyList<string> columns) =>
+        columns.Count == 0
+            ? $"INSERT INTO {Q(table)} DEFAULT VALUES; SELECT last_insert_rowid();"
+            : $"INSERT INTO {Q(table)} ({string.Join(", ", columns.Select(Q))}) VALUES ({string.Join(", ", columns.Select((_, i) => "$p" + i))}); SELECT last_insert_rowid();";
 
     private static string Q(string name) => "\"" + name.Replace("\"", "\"\"") + "\"";
 

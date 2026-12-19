@@ -39,12 +39,26 @@
                             @foreach (var t in Treatments) { <option value="@t">@Labels.Treatment(t)</option> }
                         </select>
                     </label>
-                    <span></span><span></span>
+                    @if (Direction == DocumentDirection.Sale)
+                    {
+                        <label>Оборот по чл. 168в ЗДДС
+                            <select @bind="_doc.VatTurnoverOverride">
+                                @foreach (var mode in Enum.GetValues<VatTurnoverOverride>())
+                                {
+                                    <option value="@mode">@VatTurnoverOverrideText(mode)</option>
+                                }
+                            </select>
+                        </label>
+                        <label>Основание при ръчно включване/изключване
+                            <input @bind="_doc.VatTurnoverNote" placeholder="Напр. съпътстваща доставка / основна дейност" />
+                        </label>
+                    }
+                    <span></span>
                     <label>Основание за 0% ДДС<input @bind="_doc.VatExemptionReason" /></label>
                 </div>
                 <table class="grid" style="margin-top:10px">
                     <thead><tr><th style="width:150px">Артикул</th><th>Описание</th><th style="width:70px">Мярка</th><th class="num" style="width:95px">Количество</th>
-                        <th class="num" style="width:105px">Ед. цена</th><th class="num" style="width:80px">Отст. %</th><th style="width:75px">ДДС %</th><th style="width:200px">Сметка</th><th class="num">Стойност</th><th></th></tr></thead>
+                        <th class="num" style="width:105px">Ед. цена</th><th class="num" style="width:80px">Отст. %</th><th style="width:75px">ДДС %</th><th style="width:190px">Основание за 9%</th><th style="width:200px">Сметка</th><th class="num">Стойност</th><th></th></tr></thead>
                     <tbody>
                         @foreach (var l in _lines)
                         {
@@ -55,7 +69,20 @@
                                 <td><input type="number" step="0.001" class="right" @bind="l.Quantity" @bind:after="Recalculate" /></td>
                                 <td><input type="number" step="0.01" class="right" @bind="l.UnitPrice" @bind:after="Recalculate" /></td>
                                 <td><input type="number" step="0.01" class="right" @bind="l.DiscountPercent" @bind:after="Recalculate" /></td>
-                                <td><select @bind="l.VatRate" @bind:after="Recalculate">@foreach (var r in DocumentValidator.AllowedVatRates) { <option value="@r">@r.ToString("0", Bg)</option> }</select></td>
+                                <td><select @bind="l.VatRate" @bind:after="() => VatRateChanged(l)">@foreach (var r in DocumentValidator.AllowedVatRates) { <option value="@r">@r.ToString("0", Bg)</option> }</select></td>
+                                <td>
+                                    @if (l.VatRate == 9m)
+                                    {
+                                        <select @bind="l.ReducedVatCategory">
+                                            <option value="@ReducedVatCategory.None">— изберете основание —</option>
+                                            @foreach (var category in Enum.GetValues<ReducedVatCategory>().Where(x => x != ReducedVatCategory.None))
+                                            {
+                                                <option value="@category">@ReducedVatCategoryText(category)</option>
+                                            }
+                                        </select>
+                                    }
+                                    else { <span class="muted">—</span> }
+                                </td>
                                 <td><select @bind="l.AccountId"><option value="0">—</option>@foreach (var a in _usableAccounts) { <option value="@a.Id">@a</option> }</select></td>
                                 <td class="num">@Money(l.NetAmount)</td>
                                 <td>@if (_editable) { <button class="icon" title="Премахни" @onclick="() => { _lines.Remove(l); Recalculate(); }">✕</button> }</td>
@@ -154,6 +181,30 @@
         });
     }
 
+    public static string ReducedVatCategoryText(ReducedVatCategory category) => category switch
+    {
+        ReducedVatCategory.Accommodation => "Настаняване в хотел/подобно заведение",
+        ReducedVatCategory.BooksAndPeriodicals => "Книги, вестници и списания",
+        ReducedVatCategory.BabyFood => "Храни за бебета и малки деца",
+        ReducedVatCategory.BabyDiapersAndHygiene => "Бебешки пелени и хигиенни изделия",
+        _ => "—",
+    };
+
+    private void VatRateChanged(DocumentLine line)
+    {
+        if (line.VatRate != 9m) line.ReducedVatCategory = ReducedVatCategory.None;
+        Recalculate();
+    }
+
+    public static string VatTurnoverOverrideText(VatTurnoverOverride mode) => mode switch
+    {
+        VatTurnoverOverride.Automatic => "Автоматично според вида доставка",
+        VatTurnoverOverride.Include => "Включи в националния оборот",
+        VatTurnoverOverride.Exclude => "Изключи от националния оборот",
+        VatTurnoverOverride.RequiresReview => "Изисква проверка",
+        _ => "Невалидна стойност",
+    };
+
     private void Recalculate()
     {
         _preview = new Document { Lines = _lines };
@@ -167,7 +218,11 @@
         var suggested = DocumentValidator.SuggestTreatment(Direction, c);
         _doc.VatTreatment = suggested;
         if (!DocumentValidator.IsZeroRated(suggested)) return;
-        foreach (var l in _lines) l.VatRate = 0;
+        foreach (var l in _lines)
+        {
+            l.VatRate = 0;
+            l.ReducedVatCategory = ReducedVatCategory.None;
+        }
         if (string.IsNullOrWhiteSpace(_doc.VatExemptionReason))
             _doc.VatExemptionReason = suggested switch
             {
@@ -186,6 +241,7 @@
         line.Description = item.Name;
         line.Unit = item.Unit;
         line.VatRate = S.Company is { IsVatRegistered: false } && Direction == DocumentDirection.Sale ? 0 : item.VatRate;
+        if (line.VatRate != 9m) line.ReducedVatCategory = ReducedVatCategory.None;
         if (Direction == DocumentDirection.Sale && line.UnitPrice == 0) line.UnitPrice = item.SalesPrice;
         if (item.IsStocked)
         {
@@ -201,6 +257,7 @@
     {
         var doc = _doc!;
         doc.VatExemptionReason = string.IsNullOrWhiteSpace(doc.VatExemptionReason) ? null : doc.VatExemptionReason.Trim();
+        doc.VatTurnoverNote = string.IsNullOrWhiteSpace(doc.VatTurnoverNote) ? null : doc.VatTurnoverNote.Trim();
         doc.Number = doc.Number.Trim();
         var lines = _lines.Where(l => !string.IsNullOrWhiteSpace(l.Description) || l.UnitPrice != 0).ToList();
         var ok = await TryAsync(async () =>

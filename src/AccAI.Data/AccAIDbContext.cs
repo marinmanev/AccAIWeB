@@ -38,6 +38,7 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     public DbSet<JournalLine> JournalLines => Set<JournalLine>();
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<DocumentLine> DocumentLines => Set<DocumentLine>();
+    public DbSet<VatTurnoverAdjustment> VatTurnoverAdjustments => Set<VatTurnoverAdjustment>();
     public DbSet<Item> Items => Set<Item>();
     public DbSet<Warehouse> Warehouses => Set<Warehouse>();
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
@@ -50,6 +51,12 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     public DbSet<Absence> Absences => Set<Absence>();
     public DbSet<PayrollRun> PayrollRuns => Set<PayrollRun>();
     public DbSet<Payslip> Payslips => Set<Payslip>();
+    public DbSet<TaxLossCarryForward> TaxLossCarryForwards => Set<TaxLossCarryForward>();
+    public DbSet<TaxLossApplication> TaxLossApplications => Set<TaxLossApplication>();
+    public DbSet<TaxResearchDevelopmentExpense> TaxResearchDevelopmentExpenses => Set<TaxResearchDevelopmentExpense>();
+    public DbSet<TaxDifference> TaxDifferences => Set<TaxDifference>();
+    public DbSet<TaxDifferenceReversal> TaxDifferenceReversals => Set<TaxDifferenceReversal>();
+    public DbSet<RetentionRecord> RetentionRecords => Set<RetentionRecord>();
 
     public string CurrentUserName => _user.UserName;
 
@@ -60,8 +67,12 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
     private static readonly Type[] CompanyOwned =
     [
         typeof(FiscalYear), typeof(Account), typeof(Contact), typeof(JournalEntry), typeof(Document),
+        typeof(VatTurnoverAdjustment),
         typeof(Item), typeof(Warehouse), typeof(StockMovement), typeof(FixedAsset), typeof(DepreciationRun),
         typeof(Payment), typeof(VatReturn), typeof(Employee), typeof(PayrollRun),
+        typeof(TaxLossCarryForward), typeof(TaxLossApplication),
+        typeof(TaxResearchDevelopmentExpense),
+        typeof(TaxDifference), typeof(TaxDifferenceReversal), typeof(RetentionRecord),
     ];
 
     /// <summary>All stored times are UTC. Values read back from SQLite (for example from an
@@ -121,7 +132,12 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
         b.Entity<JournalLine>().HasOne(l => l.Contact).WithMany().HasForeignKey(l => l.ContactId).OnDelete(DeleteBehavior.Restrict);
 
         b.Entity<Document>().HasIndex(d => new { d.CompanyId, d.Direction, d.Type, d.Number });
+        b.Entity<Document>().HasIndex(d => new { d.CompanyId, d.Number })
+            .HasDatabaseName("IX_Documents_CompanyId_Number_Sales")
+            .IsUnique()
+            .HasFilter("\"Direction\" = 0 AND \"Type\" <> 3 AND \"Number\" <> ''");
         b.Entity<Document>().HasIndex(d => new { d.CompanyId, d.TaxEventDate });
+        b.Entity<VatTurnoverAdjustment>().HasIndex(x => new { x.CompanyId, x.Date });
         b.Entity<Document>().Ignore(d => d.Sign);
         b.Entity<Document>().HasOne(d => d.Contact).WithMany().HasForeignKey(d => d.ContactId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<Document>().HasMany(d => d.Lines).WithOne().HasForeignKey(l => l.DocumentId).OnDelete(DeleteBehavior.Cascade);
@@ -148,6 +164,18 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
         b.Entity<FixedAsset>().HasOne<Account>().WithMany().HasForeignKey(a => a.ExpenseAccountId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<DepreciationRun>().HasIndex(r => new { r.CompanyId, r.Year, r.Month }).IsUnique();
         b.Entity<VatReturn>().HasIndex(r => new { r.CompanyId, r.Year, r.Month }).IsUnique();
+        b.Entity<TaxLossCarryForward>().HasIndex(l => new { l.CompanyId, l.OriginYear }).IsUnique();
+        b.Entity<TaxLossApplication>().HasIndex(l => new { l.CompanyId, l.Year, l.TaxLossCarryForwardId }).IsUnique();
+        b.Entity<TaxLossApplication>().HasOne<TaxLossCarryForward>().WithMany()
+            .HasForeignKey(l => l.TaxLossCarryForwardId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<TaxResearchDevelopmentExpense>().HasIndex(x => new { x.CompanyId, x.Year });
+        b.Entity<TaxResearchDevelopmentExpense>().Ignore(x => x.QualifiesForArt69Paragraph1);
+        b.Entity<TaxDifference>().HasIndex(x => new { x.CompanyId, x.OriginYear });
+        b.Entity<TaxDifference>().Property(x => x.Revision).IsConcurrencyToken();
+        b.Entity<TaxDifferenceReversal>().HasIndex(x => new { x.CompanyId, x.Year });
+        b.Entity<TaxDifferenceReversal>().HasOne<TaxDifference>().WithMany()
+            .HasForeignKey(x => x.TaxDifferenceId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<RetentionRecord>().HasIndex(r => new { r.CompanyId, r.RetentionCategory, r.PeriodYear }).IsUnique();
         b.Entity<Employee>().HasIndex(e => new { e.CompanyId, e.Egn });
         b.Entity<Employee>().Ignore(e => e.FullName);
         b.Entity<Absence>().HasIndex(a => new { a.EmployeeId, a.From });
@@ -196,7 +224,18 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
                     if (e.State == EntityState.Added) u.OfficeId ??= office;
                     if (u.OfficeId != office || (e.State != EntityState.Added && OriginalOffice(e) != office)) throw Denied();
                     continue;
-                case AuditEntry:
+                case AuditEntry audit:
+                    if (e.State == EntityState.Added) audit.OfficeId ??= office;
+                    if (audit.OfficeId != office || (e.State != EntityState.Added && OriginalOffice(e) != office))
+                        throw Denied();
+                    if (audit.CompanyId is int auditCompanyId && !Companies.Any(c => c.Id == auditCompanyId))
+                        throw Denied();
+                    if (e.State != EntityState.Added)
+                    {
+                        var auditId = (long)e.Property(nameof(AuditEntry.Id)).OriginalValue!;
+                        // A detached entity can claim this office's id while actually referring to another office's row.
+                        if (!AuditLog.Any(a => a.Id == auditId)) throw Denied();
+                    }
                     continue;
             }
             if (e.State != EntityState.Deleted) CheckReferences(e, tracked, visible);
@@ -312,10 +351,16 @@ public class AccAIDbContext(DbContextOptions<AccAIDbContext> options, ICurrentUs
                     Contact c => c.CompanyId,
                     JournalEntry j => j.CompanyId,
                     Document d => d.CompanyId,
+                    VatTurnoverAdjustment v => v.CompanyId,
                     Payment p => p.CompanyId,
                     Item i => i.CompanyId,
                     FixedAsset f => f.CompanyId,
                     DepreciationRun r => r.CompanyId,
+                    TaxLossCarryForward l => l.CompanyId,
+                    TaxLossApplication l => l.CompanyId,
+                    TaxResearchDevelopmentExpense r => r.CompanyId,
+                    TaxDifference d => d.CompanyId,
+                    TaxDifferenceReversal r => r.CompanyId,
                     Warehouse w => w.CompanyId,
                     StockMovement m => m.CompanyId,
                     _ => null,

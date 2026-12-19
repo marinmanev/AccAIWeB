@@ -30,8 +30,41 @@ public class SaftExporter(AccAIDbContext db)
         var missing = new List<string>();
         if (string.IsNullOrWhiteSpace(c.Iban)) missing.Add("IBAN на фирмата");
         if (string.IsNullOrWhiteSpace(c.City)) missing.Add("град");
-        if (string.IsNullOrWhiteSpace(c.Manager)) missing.Add("МОЛ");
+        // МОЛ is no longer required: S.CI.1 ContactPerson is Optional from 1.0.3 (Приложение № 2, Hist, item 10).
+        missing.AddRange(SaftOwnershipRules.Problems(c));
         return missing;
+    }
+
+    /// <summary>
+    /// File name offered for download: ASCII only, with the ЕИК and the period, so files of different companies and months
+    /// cannot be confused. NAP's portal accepts the XML itself; AccAI does not claim this is a NAP-mandated name.
+    /// </summary>
+    public static string FileName(Company c, int year, int month) => $"SAFT_{c.Eik}_{year:D4}{month:D2}.xml";
+
+    /// <summary>Checks a SAF-T file name produced or chosen for a company and period.</summary>
+    public static bool IsValidFileName(string name, Company c, int year, int month) =>
+        name.Length <= 100 && name.All(ch => ch < 128 && (char.IsLetterOrDigit(ch) || ch is '_' or '-' or '.')) &&
+        name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) && name.Contains(c.Eik) && name.Contains($"{year:D4}{month:D2}");
+
+    /// <summary>Whether the month has journal entries, balances, or no activity in the whole fiscal year.</summary>
+    public async Task<SaftMonthActivity> ActivityAsync(int companyId, int year, int month)
+    {
+        var start = new DateOnly(year, month, 1);
+        var end = start.AddMonths(1).AddDays(-1);
+        if (await db.JournalEntries.AnyAsync(e => e.CompanyId == companyId && e.Date >= start && e.Date <= end))
+            return SaftMonthActivity.HasTransactions;
+        // Balances: any account whose lines up to the end of the month do not net to zero.
+        var balances = await (from l in db.JournalLines.AsNoTracking()
+                              join e in db.JournalEntries on l.JournalEntryId equals e.Id
+                              where e.CompanyId == companyId && e.Date <= end
+                              select new { l.AccountId, l.Debit, l.Credit }).ToListAsync();
+        if (balances.GroupBy(b => b.AccountId).Any(g => g.Sum(x => x.Debit) != g.Sum(x => x.Credit)))
+            return SaftMonthActivity.NoTransactionsWithBalances;
+        var yearStart = new DateOnly(year, 1, 1);
+        var yearEnd = new DateOnly(year, 12, 31);
+        return await db.JournalEntries.AnyAsync(e => e.CompanyId == companyId && e.Date >= yearStart && e.Date <= yearEnd)
+            ? SaftMonthActivity.NoTransactionsNoBalances
+            : SaftMonthActivity.NoActivityWholePeriod;
     }
 
     public async Task<byte[]> MonthlyAsync(int companyId, int year, int month, DateOnly? created = null)
@@ -93,18 +126,51 @@ public class SaftExporter(AccAIDbContext db)
         return ms.ToArray();
     }
 
-    /// <summary>Validates a file against NAP's schema: the one the user loaded, or the built-in copy. Returns the problems found, or none.</summary>
-    public static List<string> Validate(byte[] xml)
+    /// <summary>Validates a file for submission today. See <see cref="Validate(byte[], DateOnly)"/>.</summary>
+    public static List<string> Validate(byte[] xml) => Validate(xml, DateOnly.FromDateTime(DateTime.Today));
+
+    /// <summary>
+    /// Validates a file against the schema version in force on the submission date (not the reporting period; a corrective
+    /// file is checked against the schema current when it is submitted). Returns the problems found, or none. When AccAI has
+    /// no official file for that version, this is reported as a problem instead of checking against another version.
+    /// </summary>
+    public static List<string> Validate(byte[] xml, DateOnly submissionDate)
     {
         var errors = new List<string>();
-        var set = NapSchemaStore.SchemaSet();
-        var settings = new XmlReaderSettings { ValidationType = ValidationType.Schema, Schemas = set };
+        var version = SaftSchemaVersions.For(submissionDate);
+        var set = NapSchemaStore.SchemaSet(version.Version);
+        if (set is null)
+        {
+            errors.Add($"За подаване на {submissionDate:dd.MM.yyyy} се изисква схема {version.Version}, а AccAI няма официалния файл за нея. " +
+                       "Заредете официалната схема от сайта на НАП; файлът не е проверен спрямо друга версия.");
+            return errors;
+        }
+        // Warnings are reported too: an element the schema does not know (e.g. a wrong namespace) is only a warning
+        // for XmlReader, and such a file would otherwise pass as valid.
+        var settings = new XmlReaderSettings
+        {
+            ValidationType = ValidationType.Schema, Schemas = set,
+            ValidationFlags = XmlSchemaValidationFlags.ReportValidationWarnings | XmlSchemaValidationFlags.ProcessIdentityConstraints,
+        };
         settings.ValidationEventHandler += (_, e) =>
         {
             if (errors.Count < 200) errors.Add($"Ред {e.Exception?.LineNumber}: {e.Message}");
         };
-        using var reader = XmlReader.Create(new MemoryStream(xml), settings);
-        while (reader.Read()) { }
+        try
+        {
+            using var reader = XmlReader.Create(new MemoryStream(xml), settings);
+            var rootChecked = false;
+            while (reader.Read())
+            {
+                if (!rootChecked && reader.NodeType == XmlNodeType.Element)
+                {
+                    rootChecked = true;
+                    if (reader.LocalName != "AuditFile" || reader.NamespaceURI != Ns)
+                        errors.Add($"Основният елемент трябва да е AuditFile в пространството от имена {Ns}.");
+                }
+            }
+        }
+        catch (XmlException ex) { errors.Add($"Ред {ex.LineNumber}: невалиден XML – {ex.Message}"); }
         return errors;
     }
 
@@ -127,11 +193,16 @@ public class SaftExporter(AccAIDbContext db)
         Text("Name", Clip(c.Name, 70, "-"));
         Address("Address", c.Address, c.City, c.PostCode, "BG");
         Open("Contact");
-        Open("ContactPerson");
-        var (first, last) = SplitName(c.Manager);
-        Text("FirstName", first);
-        Text("LastName", last);
-        Close();
+        // S.CI.1 ContactPerson is Optional from 1.0.3; an optional element without data is not submitted
+        // (Приложение № 3, Format Reporting 1.0.1), so it is written only when the МОЛ is known.
+        if (!string.IsNullOrWhiteSpace(c.Manager))
+        {
+            Open("ContactPerson");
+            var (first, last) = SplitName(c.Manager);
+            Text("FirstName", first);
+            Text("LastName", last);
+            Close();
+        }
         Close();
         Open("TaxRegistration");
         Text("TaxRegistrationNumber", Clip(c.Eik, 35, NoParty));
@@ -143,14 +214,19 @@ public class SaftExporter(AccAIDbContext db)
         Close();
         Close();
 
-        // Ownership: AccAI keeps no group data yet, so the company is reported as its own ultimate parent (not in a group).
+        // Ownership: only what the accountant entered for the company's real group structure. The company's own name
+        // and ЕИК are never written as the ultimate parent: that would be a false statement without a legal basis.
+        if (MissingCompanyData(c).Any(m => m.StartsWith("SAF-T")))
+            throw new ValidationFailedException(new[] { "Попълнете данните за собственост и група за SAF-T в „Данни за фирмата“." });
+        // Values and "00" placeholders follow Приложение № 2, rows S.O.1–S.O.11 (see SaftOwnershipRules).
+        var o = SaftOwnershipRules.Values(c);
         Open("Ownership");
-        Text("IsPartOfGroup", "1");
-        Text("UltimateOwnerNameCyrillicBG", Clip(c.Name, 70, "-"));
-        Text("UltimateOwnerUICBG", Clip(c.Eik, 35, NoParty));
-        Text("UltimateOwnerNameCyrillicForeign", Clip(c.Name, 70, "-"));
-        Text("UltimateOwnerNameLatinForeign", Clip(c.Name, 70, "-"));
-        Text("CountryForeign", "BG");
+        Text("IsPartOfGroup", o.Code.ToString(Inv));
+        Text("UltimateOwnerNameCyrillicBG", Clip(o.UltimateOwnerNameCyrillicBG, 70));
+        Text("UltimateOwnerUICBG", Clip(o.UltimateOwnerUICBG, 35));
+        Text("UltimateOwnerNameCyrillicForeign", Clip(o.UltimateOwnerNameCyrillicForeign, 70));
+        Text("UltimateOwnerNameLatinForeign", Clip(o.UltimateOwnerNameLatinForeign, 70));
+        Text("CountryForeign", o.CountryForeign);
         Close();
 
         Text("DefaultCurrencyCode", _currency);

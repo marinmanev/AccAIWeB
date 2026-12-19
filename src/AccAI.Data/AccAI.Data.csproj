@@ -23,4 +23,8 @@
     <!-- NAP's SAF-T schema v1.0.3 (SHA-256 a152c5d0…d188f), used to validate exported files. -->
     <EmbeddedResource Include="Saft\BG_SAFT_Schema_V_1.0.3.xsd" LogicalName="BG_SAFT_Schema.xsd" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="AccAI.Tests" />
+  </ItemGroup>
+
 </Project>

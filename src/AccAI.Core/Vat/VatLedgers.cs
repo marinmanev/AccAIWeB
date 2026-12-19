@@ -45,9 +45,11 @@ public sealed class SalesLedgerRow
     public decimal BaseExempt { get; set; }      // 02-19
     public decimal BaseTriangular { get; set; }  // 02-25
 
-    /// <summary>02-10. The triangular operations column is not part of it.</summary>
-    public decimal TotalBase => Base20 + BaseIntraEuAcq + BaseArt82 + Base9 + BaseExport + BaseIntraEuSupply
-                                + BaseArt140 + BaseEuServices + BaseDistance + BaseExempt;
+    /// <summary>
+    /// 02-10. Per Appendix 12 PPZDDS this is the sum of columns 11, 12, 13, 14, 15, 16 and 26.
+    /// Cells 17, 18, 19 and 25 are reported separately and are not included in 02-10.
+    /// </summary>
+    public decimal TotalBase => Base20 + BaseIntraEuAcq + BaseArt82 + Base9 + BaseExport + BaseIntraEuSupply + BaseArt140;
     /// <summary>02-20.</summary>
     public decimal TotalVat => Vat20 + VatAcqAnd82 + VatPersonalUse + Vat9;
 

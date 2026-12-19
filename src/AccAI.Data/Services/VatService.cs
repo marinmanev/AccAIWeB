@@ -32,6 +32,98 @@ public class VatService(AccAIDbContext db)
         return new VatPeriodData(period, sales, purchases, VatLedgerBuilder.Vies(sales), figures, filed);
     }
 
+    /// <summary>
+    /// Annual turnover monitor under ZDDS art. 168v. It uses posted sales documents and
+    /// separately registered non-invoice events. Unclear categories remain in the review band.
+    /// </summary>
+    public async Task<VatTurnoverOverview> AnnualTurnoverAsync(int companyId, int year)
+    {
+        try { _ = VatTurnoverCalculator.ThresholdForYear(year); }
+        catch (ArgumentOutOfRangeException)
+        {
+            throw new ValidationFailedException(new[] {
+                "Калкулаторът на годишния праг е наличен за 2026–2029 г. Проверете отделно преходния режим за 2025 г. и актуализирайте прага за следващи години."
+            });
+        }
+        var current = await TurnoverForYearAsync(companyId, year);
+        try { _ = VatTurnoverCalculator.ThresholdForYear(year - 1); }
+        catch (ArgumentOutOfRangeException) { return current; }
+        return current with { PreviousYear = await TurnoverForYearAsync(companyId, year - 1) };
+    }
+
+    private async Task<VatTurnoverOverview> TurnoverForYearAsync(int companyId, int year)
+    {
+        var start = new DateOnly(year, 1, 1);
+        var end = new DateOnly(year, 12, 31);
+        var documents = await db.Documents.AsNoTracking().Include(d => d.Lines)
+            .Where(d => d.CompanyId == companyId && d.Direction == DocumentDirection.Sale &&
+                        d.Status != DocumentStatus.Draft &&
+                        ((d.TaxEventDate >= start && d.TaxEventDate <= end) ||
+                         (d.CancelledOn >= start && d.CancelledOn <= end)))
+            .ToListAsync();
+        var adjustments = await db.VatTurnoverAdjustments.AsNoTracking()
+            .Where(x => x.CompanyId == companyId && x.Date >= start && x.Date <= end)
+            .ToListAsync();
+        return VatTurnoverCalculator.Calculate(year, documents, adjustments);
+    }
+
+    public async Task<VatTurnoverAdjustment> SaveTurnoverAdjustmentAsync(VatTurnoverAdjustment adjustment)
+    {
+        var errors = new List<string>();
+        if (adjustment.CompanyId == 0) errors.Add("Изберете фирма за събитието по оборота.");
+        if (adjustment.Date.Year < 2000 || adjustment.Date.Year > DateTime.Today.Year + 1)
+            errors.Add("Датата на събитието по оборота е невалидна.");
+        if (adjustment.Amount == 0) errors.Add("Сумата на събитието по оборота не може да е нула.");
+        if (string.IsNullOrWhiteSpace(adjustment.Description)) errors.Add("Въведете описание на събитието.");
+        if (!Enum.IsDefined(typeof(VatTurnoverManualDecision), adjustment.Decision))
+            errors.Add("Изберете валидна класификация на събитието.");
+        if (adjustment.Decision is VatTurnoverManualDecision.Include or VatTurnoverManualDecision.Exclude)
+        {
+            if (string.IsNullOrWhiteSpace(adjustment.LegalBasis))
+                errors.Add("При ръчно включване или изключване посочете законово основание по чл. 168в ЗДДС.");
+            if (string.IsNullOrWhiteSpace(adjustment.EvidenceReference))
+                errors.Add("При ръчно включване или изключване посочете документ/доказателство.");
+        }
+        if (await db.FiscalYears.AnyAsync(f => f.CompanyId == adjustment.CompanyId &&
+                                               f.Year == adjustment.Date.Year && f.IsClosed))
+            errors.Add("Финансовата година е приключена. Отворете я, преди да променяте оборотни събития.");
+
+        var existing = await db.VatTurnoverAdjustments.SingleOrDefaultAsync(x =>
+            x.Id == adjustment.Id && x.CompanyId == adjustment.CompanyId);
+        if (adjustment.Id != 0 && existing is null) errors.Add("Оборотното събитие не е намерено.");
+        if (errors.Count > 0) throw new ValidationFailedException(errors);
+
+        if (existing is null)
+            db.VatTurnoverAdjustments.Add(adjustment);
+        else
+        {
+            existing.Date = adjustment.Date;
+            existing.Amount = adjustment.Amount;
+            existing.Description = adjustment.Description.Trim();
+            existing.Decision = adjustment.Decision;
+            existing.LegalBasis = string.IsNullOrWhiteSpace(adjustment.LegalBasis) ? null : adjustment.LegalBasis.Trim();
+            existing.EvidenceReference = string.IsNullOrWhiteSpace(adjustment.EvidenceReference) ? null : adjustment.EvidenceReference.Trim();
+            adjustment = existing;
+        }
+        adjustment.Description = adjustment.Description.Trim();
+        adjustment.LegalBasis = string.IsNullOrWhiteSpace(adjustment.LegalBasis) ? null : adjustment.LegalBasis.Trim();
+        adjustment.EvidenceReference = string.IsNullOrWhiteSpace(adjustment.EvidenceReference) ? null : adjustment.EvidenceReference.Trim();
+        await db.SaveChangesAsync();
+        return adjustment;
+    }
+
+    public async Task DeleteTurnoverAdjustmentAsync(int companyId, int id)
+    {
+        var adjustment = await db.VatTurnoverAdjustments.SingleOrDefaultAsync(x =>
+            x.Id == id && x.CompanyId == companyId)
+            ?? throw new ValidationFailedException(new[] { "Оборотното събитие не е намерено." });
+        if (await db.FiscalYears.AnyAsync(f => f.CompanyId == companyId &&
+                                               f.Year == adjustment.Date.Year && f.IsClosed))
+            throw new ValidationFailedException(new[] { "Финансовата година е приключена. Отворете я, преди да изтривате оборотни събития." });
+        db.VatTurnoverAdjustments.Remove(adjustment);
+        await db.SaveChangesAsync();
+    }
+
     public async Task<decimal> AvailableCreditAsync(int companyId, VatPeriod period)
     {
         var earlier = await db.VatReturns.AsNoTracking().Where(r => r.CompanyId == companyId).ToListAsync();

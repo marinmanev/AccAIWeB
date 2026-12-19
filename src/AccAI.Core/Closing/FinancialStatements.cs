@@ -162,11 +162,19 @@ public static class FinancialStatements
 /// <summary>Corporate income tax (ЗКПО): 10% of the accounting result adjusted for tax purposes.</summary>
 public sealed record TaxComputation(
     decimal AccountingResult, decimal AccountingDepreciation, decimal TaxDepreciation,
-    decimal OtherIncreases, decimal OtherDecreases, decimal LossesCarriedForward)
+    decimal OtherIncreases, decimal OtherDecreases, decimal LossesCarriedForward,
+    TaxLossCarryForwardResult? LossCarryForward = null,
+    decimal ResearchDevelopmentReduction = 0m,
+    TaxDifferenceYearTotals? RegisteredTaxDifferences = null)
 {
     public const decimal Rate = 10m;
-    public decimal TaxResult => AccountingResult + AccountingDepreciation - TaxDepreciation + OtherIncreases - OtherDecreases;
-    /// <summary>Earlier tax losses can reduce the taxable profit, for up to five years (чл. 70 ЗКПО).</summary>
-    public decimal TaxableProfit => Math.Max(TaxResult - Math.Max(LossesCarriedForward, 0), 0);
+    public decimal RegisteredDifferenceIncreases => RegisteredTaxDifferences?.Increases ?? 0m;
+    public decimal RegisteredDifferenceDecreases => RegisteredTaxDifferences?.Decreases ?? 0m;
+    public decimal TaxResult => AccountingResult + AccountingDepreciation - TaxDepreciation +
+        OtherIncreases + RegisteredDifferenceIncreases - OtherDecreases - RegisteredDifferenceDecreases -
+        ResearchDevelopmentReduction;
+    /// <summary>Loss deductions use the statutory vintage schedule when one is supplied.</summary>
+    public decimal TaxableProfit => LossCarryForward?.TaxableProfit ?? Math.Max(TaxResult - Math.Max(LossesCarriedForward, 0), 0);
+    public decimal LossesApplied => LossCarryForward?.Deducted ?? Math.Max(LossesCarriedForward, 0);
     public decimal Tax => decimal.Round(TaxableProfit * Rate / 100m, 2, MidpointRounding.AwayFromZero);
 }

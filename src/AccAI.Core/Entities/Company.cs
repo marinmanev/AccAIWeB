@@ -34,6 +34,17 @@ public class Company
     public string MainActivityNumber { get; set; } = "";
     public bool IsArchived { get; set; }
 
+    // SAF-T Header/Ownership. Entered by the accountant from the company's actual group structure and NAP's description of
+    // the codes; AccAI never fills them with the company's own data.
+    /// <summary>SAF-T IsPartOfGroup code (1–5) as defined in NAP's SAF-T structure description.</summary>
+    public int? SaftOwnershipCode { get; set; }
+    public string? SaftUltimateOwnerNameBg { get; set; }
+    public string? SaftUltimateOwnerUic { get; set; }
+    public string? SaftUltimateOwnerNameForeignCyrillic { get; set; }
+    public string? SaftUltimateOwnerNameForeignLatin { get; set; }
+    /// <summary>ISO 3166-1 alpha-2 country of the ultimate owner.</summary>
+    public string? SaftUltimateOwnerCountry { get; set; }
+
     public List<FiscalYear> FiscalYears { get; set; } = new();
 }
 
