@@ -103,13 +103,15 @@ public class AssistantChatTests
     private sealed class FakeApi : IDisposable
     {
         private readonly HttpListener _listener = new();
-        private readonly Queue<string> _responses;
+        private readonly Queue<(int Status, string Body)> _responses;
         public List<(string Body, string? Beta)> Requests { get; } = [];
         public string Url { get; }
 
-        public FakeApi(params string[] responses)
+        public FakeApi(params string[] responses) : this(responses.Select(r => (200, r)).ToArray()) { }
+
+        public FakeApi(params (int Status, string Body)[] responses)
         {
-            _responses = new Queue<string>(responses);
+            _responses = new Queue<(int Status, string Body)>(responses);
             var l = new TcpListener(IPAddress.Loopback, 0);
             l.Start();
             var port = ((IPEndPoint)l.LocalEndpoint).Port;
@@ -128,7 +130,9 @@ public class AssistantChatTests
                 try { ctx = await _listener.GetContextAsync(); } catch { return; }
                 using var reader = new StreamReader(ctx.Request.InputStream);
                 lock (Requests) Requests.Add((reader.ReadToEnd(), ctx.Request.Headers["anthropic-beta"]));
-                var body = Encoding.UTF8.GetBytes(_responses.Dequeue());
+                var (status, text) = _responses.Dequeue();
+                var body = Encoding.UTF8.GetBytes(text);
+                ctx.Response.StatusCode = status;
                 ctx.Response.ContentType = "application/json";
                 ctx.Response.Headers["request-id"] = "req_test";
                 await ctx.Response.OutputStream.WriteAsync(body);
@@ -141,7 +145,7 @@ public class AssistantChatTests
 
     private static string Message(string stop, params object[] content) => JsonSerializer.Serialize(new
     {
-        id = "msg_" + Guid.NewGuid().ToString("N"), type = "message", role = "assistant", model = AssistantChat.Model,
+        id = "msg_" + Guid.NewGuid().ToString("N"), type = "message", role = "assistant", model = AnthropicAssistantProvider.DefaultModel,
         content, stop_reason = stop, stop_sequence = (string?)null,
         usage = new { input_tokens = 10, output_tokens = 5 },
     });
@@ -158,7 +162,7 @@ public class AssistantChatTests
             Message("end_turn", new { type = "text", text = "Фирмата е Тест ЕООД." }));
 
         var tools = new AssistantTools(t.NewContext, t.Company.Id);
-        var chat = new AssistantChat(tools, new AnthropicClient { ApiKey = "test", BaseUrl = api.Url });
+        var chat = new AssistantChat(tools, new AnthropicAssistantProvider(new AnthropicClient { ApiKey = "test", BaseUrl = api.Url }));
         var steps = new List<string>();
         chat.Activity += a => steps.Add(a.ToolName);
 
@@ -170,9 +174,9 @@ public class AssistantChatTests
         Assert.Contains("server-side-fallback-2026-07-01", api.Requests[0].Beta);
 
         var first = JsonDocument.Parse(api.Requests[0].Body).RootElement;
-        Assert.Equal(AssistantChat.Model, first.GetProperty("model").GetString());
+        Assert.Equal(AnthropicAssistantProvider.DefaultModel, first.GetProperty("model").GetString());
         Assert.Equal("default", first.GetProperty("fallbacks").GetString());
-        Assert.Equal(AssistantTools.Specs.Count, first.GetProperty("tools").GetArrayLength());
+        Assert.Equal(AssistantTools.Specs.Count + 1, first.GetProperty("tools").GetArrayLength()); // + legal_rules
         Assert.Equal("high", first.GetProperty("output_config").GetProperty("effort").GetString());
         Assert.Equal("ephemeral", first.GetProperty("system")[0].GetProperty("cache_control").GetProperty("type").GetString());
         var tb = first.GetProperty("tools").EnumerateArray().Single(x => x.GetProperty("name").GetString() == "trial_balance");
@@ -197,12 +201,53 @@ public class AssistantChatTests
         await using var t = await TestDb.CreateAsync();
         using var api = new FakeApi(Message("max_tokens",
             new { type = "tool_use", id = "toolu_1", name = "company_info", input = new { } }));
-        var chat = new AssistantChat(new AssistantTools(t.NewContext, t.Company.Id), new AnthropicClient { ApiKey = "test", BaseUrl = api.Url });
+        var chat = new AssistantChat(new AssistantTools(t.NewContext, t.Company.Id), new AnthropicAssistantProvider(new AnthropicClient { ApiKey = "test", BaseUrl = api.Url }));
         var ran = false;
         chat.Activity += _ => ran = true;
 
         var reply = await chat.SendAsync("?");
         Assert.True(reply.Truncated);
         Assert.False(ran);
+    }
+
+    [Fact]
+    public async Task NextMessageAfterTruncatedToolCallAnswersIt()
+    {
+        await using var t = await TestDb.CreateAsync();
+        using var api = new FakeApi(
+            Message("max_tokens", new { type = "tool_use", id = "toolu_1", name = "company_info", input = new { } }),
+            Message("end_turn", new { type = "text", text = "Добре." }));
+        var chat = new AssistantChat(new AssistantTools(t.NewContext, t.Company.Id), new AnthropicAssistantProvider(new AnthropicClient { ApiKey = "test", BaseUrl = api.Url }));
+
+        await chat.SendAsync("?");
+        var reply = await chat.SendAsync("Пак?");
+
+        Assert.Equal("Добре.", reply.Text);
+        // Without a tool_result for toolu_1 right after it, the real API answers 400.
+        var msgs = JsonDocument.Parse(api.Requests[1].Body).RootElement.GetProperty("messages");
+        var result = msgs[2].GetProperty("content")[0];
+        Assert.Equal("tool_result", result.GetProperty("type").GetString());
+        Assert.Equal("toolu_1", result.GetProperty("tool_use_id").GetString());
+        Assert.True(result.GetProperty("is_error").GetBoolean());
+        Assert.Equal("user", msgs[3].GetProperty("role").GetString());
+    }
+
+    [Fact]
+    public async Task LowCreditIsExplained()
+    {
+        await using var t = await TestDb.CreateAsync();
+        using var api = new FakeApi((400, JsonSerializer.Serialize(new
+        {
+            type = "error",
+            error = new { type = "invalid_request_error", message = "Your credit balance is too low to access the Anthropic API." },
+            request_id = "req_test",
+        })));
+        var chat = new AssistantChat(new AssistantTools(t.NewContext, t.Company.Id),
+            new AnthropicAssistantProvider(new AnthropicClient { ApiKey = "test", BaseUrl = api.Url, MaxRetries = 0 }));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => chat.SendAsync("?"));
+        var text = chat.Describe(ex);
+        Assert.Contains("кредит", text);
+        Assert.Contains("req_test", text);
     }
 }

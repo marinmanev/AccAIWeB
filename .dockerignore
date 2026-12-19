@@ -7,7 +7,8 @@
 .git
 .github
 tests
-docs
+docs/*
+!docs/assistant-knowledge
 .env
 **/node_modules
 *.whl

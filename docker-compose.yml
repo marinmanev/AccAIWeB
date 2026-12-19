@@ -29,8 +29,15 @@ services:
       db: { condition: service_healthy }
     environment:
       ConnectionStrings__AccAI: Host=db;Database=accai;Username=accai;Password=${POSTGRES_PASSWORD}
+      CloudflareAI__Enabled: ${CLOUDFLARE_AI_ENABLED:-true}
+      CloudflareAI__AccountId: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CloudflareAI__ApiToken: ${CLOUDFLARE_API_TOKEN:-}
+      CloudflareAI__Model: ${CLOUDFLARE_AI_MODEL:-@cf/zai-org/glm-4.7-flash}
       Assistant__ApiKey: ${ANTHROPIC_API_KEY:-}
       Assistant__DailyMessagesPerOffice: ${ASSISTANT_DAILY_MESSAGES:-30}
+      Assistant__DailyMessagesTotal: ${ASSISTANT_DAILY_MESSAGES_TOTAL:-300}
+      CloudflareAI__DailyNeuronBudget: ${CLOUDFLARE_DAILY_NEURONS:-9000}
+      CloudflareAI__DailyNeuronsPerOffice: ${CLOUDFLARE_DAILY_NEURONS_PER_OFFICE:-2000}
       SignUp__Enabled: ${SIGNUP_ENABLED:-true}
       Legal__Operator: ${LEGAL_OPERATOR:-}
       Legal__Email: ${LEGAL_EMAIL:-}
